@@ -73,10 +73,13 @@ def test_null_enum_fails_before_patch_and_parses_after(package):
 
 @pytest.mark.parametrize("package", PACKAGES)
 def test_unknown_enum_value_is_kept_as_the_raw_string(package):
-    """A server newer than the SDK's schema sends values the enum does not list."""
+    """A server newer than the SDK's schema sends values the enum does not list.
+
+    veeam-365 0.5.0 keeps them itself; the patch must not undo that.
+    """
     payload = job(lastStatus="SomethingNew")
-    with pytest.raises(ValueError):
-        fresh_model_module(package, "rest_job").RESTJob.from_dict(payload)
+    unpatched = fresh_model_module(package, "rest_job").RESTJob.from_dict(payload)
+    assert unpatched.last_status == "SomethingNew"
 
     module = fresh_model_module(package, "rest_job")
     sdk_patches.patch_null_values(module, unset_of(package))
