@@ -17,5 +17,5 @@
   "requirements": [
     "veeam-365>=0.5.0,<1.0.0"
   ],
-  "version": "0.5.2"
+  "version": "0.6.0"
 }
