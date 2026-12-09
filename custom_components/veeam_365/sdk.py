@@ -130,20 +130,12 @@ def _parameter_names(fn: Callable[..., Any]) -> frozenset[str]:
 
 
 def _import_api_module(package: str, module_path: str):
-    """Import a generated API module the way VeeamClient does.
+    """Import a generated API module.
 
-    Some generated v8 operation modules refer to ``Unset`` without importing it, which the
-    SDK works around by putting it in builtins for the duration of the import.
+    From veeam-365 0.5.0 every generated module imports ``Unset`` itself, so a plain import
+    works; older releases needed ``Unset`` put in builtins for the duration of the import.
     """
-    from veeam_365.client import _import_with_unset_patch
-
-    try:
-        return _import_with_unset_patch(module_path, package)
-    except NameError:
-        # The SDK removes builtins.Unset again after every import, including ones running
-        # concurrently on the event loop for another entry. Losing that race is harmless
-        # to retry.
-        return _import_with_unset_patch(module_path, package)
+    return importlib.import_module(module_path, package)
 
 
 def load_sdk(api_module: str) -> VeeamSdk:
@@ -179,7 +171,7 @@ def load_sdk(api_module: str) -> VeeamSdk:
 def ssl_context(verify_ssl: bool) -> ssl.SSLContext:
     """Home Assistant's shared SSL context, verifying or not.
 
-    Passed to the SDK instead of a bool: httpx builds a fresh context from a bool, loading
+    Passed to the SDK instead of a bool: httpx2 builds a fresh context from a bool, loading
     the CA bundle from disk each time, which blocks the event loop.
     """
     return get_default_context() if verify_ssl else get_default_no_verify_context()

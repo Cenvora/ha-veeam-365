@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME, EntityCategory
@@ -214,16 +214,16 @@ async def async_setup_entry(
 class VeeamButton(VeeamItemEntity, ButtonEntity):
     """Start, stop, enable or disable a job, or synchronize a repository or organization."""
 
-    entity_description: VeeamButtonDescription
-
     def __init__(self, coordinator, entry, key, item, description: VeeamButtonDescription):
         self.entity_description = description
+        # Kept with its own type: entity_description is typed as the base description
+        self._description = description
         super().__init__(
             coordinator, entry, key, item, description.key, description.translation_key
         )
 
     def _failure(self, error: str) -> HomeAssistantError:
-        description = self.entity_description
+        description = self._description
         return HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key=description.failure_key,
@@ -235,7 +235,7 @@ class VeeamButton(VeeamItemEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Call the operation, and raise if the server did not accept it."""
-        description = self.entity_description
+        description = self._description
         sdk = self.coordinator.sdk
         kwargs: dict[str, Any] = {}
         if description.id_param is not None:
@@ -265,7 +265,7 @@ class VeeamButton(VeeamItemEntity, ButtonEntity):
             ) from err
         except TimeoutError as err:
             raise self._failure(f"no answer within {ACTION_TIMEOUT:.0f} seconds") from err
-        except (VeeamError, httpx.HTTPError, OSError) as err:
+        except (VeeamError, httpx2.HTTPError, OSError) as err:
             raise self._failure(describe_error(err)) from err
 
         # Documented errors come back as a result, not an exception

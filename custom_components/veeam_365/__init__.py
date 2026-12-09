@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import httpx
+import httpx2
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -236,7 +236,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             translation_key="authentication_failed",
             translation_placeholders={"username": str(entry.data.get(CONF_USERNAME, ""))},
         ) from err
-    except (TimeoutError, VeeamError, httpx.HTTPError, OSError) as err:
+    except (TimeoutError, VeeamError, httpx2.HTTPError, OSError) as err:
         # Unreachable, timing out, or answering 5xx: all worth retrying later, none of them
         # a verdict on the credentials
         await veeam_client.close()

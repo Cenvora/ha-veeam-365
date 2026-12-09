@@ -325,21 +325,15 @@ class VeeamServerHealthOkSensor(_ServerStatusSensor):
     def __init__(self, coordinator, entry):
         super().__init__(coordinator, entry, "server_health_ok", "server_health_ok")
 
-    @property
-    def is_on(self) -> bool:
-        if not self.coordinator.last_update_success:
-            return False
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
         diagnostics = (self.coordinator.data or {}).get("diagnostics") or {}
-        return bool(diagnostics.get("health_ok"))
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        diagnostics = (self.coordinator.data or {}).get("diagnostics") or {}
-        return {"failed_endpoints": diagnostics.get("failed_endpoints") or []}
-
-    @property
-    def icon(self) -> str:
-        return "mdi:heart-pulse" if self.is_on else "mdi:heart-off"
+        is_on = self.coordinator.last_update_success and bool(diagnostics.get("health_ok"))
+        self._attr_is_on = is_on
+        self._attr_extra_state_attributes = {
+            "failed_endpoints": diagnostics.get("failed_endpoints") or []
+        }
+        self._attr_icon = "mdi:heart-pulse" if is_on else "mdi:heart-off"
 
 
 class VeeamServerConnectedSensor(_ServerStatusSensor):
@@ -350,13 +344,11 @@ class VeeamServerConnectedSensor(_ServerStatusSensor):
     def __init__(self, coordinator, entry):
         super().__init__(coordinator, entry, "server_connected", "server_connected")
 
-    @property
-    def is_on(self) -> bool:
-        return self.coordinator.last_update_success
-
-    @property
-    def icon(self) -> str:
-        return "mdi:lan-connect" if self.is_on else "mdi:lan-disconnect"
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
+        is_on = self.coordinator.last_update_success
+        self._attr_is_on = is_on
+        self._attr_icon = "mdi:lan-connect" if is_on else "mdi:lan-disconnect"
 
 
 class VeeamServiceHealthSensor(VeeamServerEntity, BinarySensorEntity):
@@ -383,17 +375,14 @@ class VeeamServiceHealthSensor(VeeamServerEntity, BinarySensorEntity):
     def available(self) -> bool:
         return super().available and self.health is not None
 
-    @property
-    def is_on(self) -> bool | None:
-        health = self.health
-        healthy = health.get("is_healthy") if health else None
-        return None if healthy is None else not healthy
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
         health = self.health or {}
+        healthy = health.get("is_healthy")
+        is_on = None if healthy is None else not healthy
         checks = health.get("checks") or {}
-        return {
+        self._attr_is_on = is_on
+        self._attr_extra_state_attributes = {
             "raw_value": health.get("status_raw"),
             "checks": checks,
             "problems": [
@@ -402,10 +391,7 @@ class VeeamServiceHealthSensor(VeeamServerEntity, BinarySensorEntity):
                 if check.get("status") != "Healthy"
             ],
         }
-
-    @property
-    def icon(self) -> str:
-        return "mdi:server-remove" if self.is_on else "mdi:server-network"
+        self._attr_icon = "mdi:server-remove" if is_on else "mdi:server-network"
 
 
 # ===========================
@@ -423,10 +409,10 @@ class VeeamLicenseAutoUpdateSensor(VeeamLicenseEntity, BinarySensorEntity):
     def __init__(self, coordinator, entry):
         super().__init__(coordinator, entry, "license_auto_update", "license_auto_update")
 
-    @property
-    def is_on(self) -> bool | None:
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
         license_info = self.license_info
-        return license_info.get("auto_update_enabled") if license_info else None
+        self._attr_is_on = license_info.get("auto_update_enabled") if license_info else None
 
 
 # ===========================
@@ -437,10 +423,10 @@ class VeeamLicenseAutoUpdateSensor(VeeamLicenseEntity, BinarySensorEntity):
 class VeeamItemBinarySensor(VeeamItemEntity, BinarySensorEntity):
     """One flag of an item. Unknown on API versions that do not report it."""
 
-    entity_description: VeeamItemBinaryDescription
-
     def __init__(self, coordinator, entry, key, item, description: VeeamItemBinaryDescription):
         self.entity_description = description
+        # Kept with its own type: entity_description is typed as the base description
+        self._description = description
         super().__init__(
             coordinator, entry, key, item, description.key, description.translation_key
         )
@@ -448,22 +434,18 @@ class VeeamItemBinarySensor(VeeamItemEntity, BinarySensorEntity):
     def _source(self) -> dict[str, Any] | None:
         return self.item
 
-    @property
-    def is_on(self) -> bool | None:
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
+        description = self._description
         source = self._source()
-        value = source.get(self.entity_description.value_key) if source else None
-        return None if value is None else bool(value)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        attributes_fn = self.entity_description.attributes_fn
-        source = self._source()
-        return attributes_fn(source) if attributes_fn and source else None
-
-    @property
-    def icon(self) -> str:
-        description = self.entity_description
-        return description.icon_on if self.is_on else description.icon_off
+        value = source.get(description.value_key) if source else None
+        is_on = None if value is None else bool(value)
+        self._attr_is_on = is_on
+        attributes_fn = description.attributes_fn
+        self._attr_extra_state_attributes = (
+            attributes_fn(source) if attributes_fn and source else {}
+        )
+        self._attr_icon = description.icon_on if is_on else description.icon_off
 
 
 class VeeamOrganizationSyncBinarySensor(OrganizationSyncMixin, VeeamItemBinarySensor):

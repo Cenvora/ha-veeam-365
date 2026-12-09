@@ -20,7 +20,7 @@ from homeassistant.const import (
     UnitOfInformation,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -701,51 +701,54 @@ async def async_setup_entry(
 
 
 class _DescribedSensor(SensorEntity):
-    """Shared native_value/icon/attributes for a description-driven sensor."""
+    """Shared native_value/icon/attributes for a description-driven sensor.
 
-    entity_description: VeeamSensorDescription
+    Listed after the Veeam entity base in each subclass, so the subclass's _update_attrs
+    calls _set_described_attrs explicitly rather than relying on the method order.
+    """
+
+    _description: VeeamSensorDescription
+
+    def _describe(self, description: VeeamSensorDescription) -> None:
+        self.entity_description = description
+        # Kept with its own type: entity_description is typed as the base description
+        self._description = description
 
     def _source(self) -> dict[str, Any] | None:
         raise NotImplementedError
 
-    @property
-    def native_value(self) -> Any:
+    def _set_described_attrs(self) -> None:
+        description = self._description
         source = self._source()
-        return self.entity_description.value_fn(source) if source else None
-
-    @property
-    def icon(self) -> str | None:
-        source = self._source()
-        if source and self.entity_description.icon_fn:
-            return self.entity_description.icon_fn(source)
-        return self.entity_description.icon
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        description = self.entity_description
-        if description.raw_key is None and description.attributes_fn is None:
-            return None
-        source = self._source() or {}
+        self._attr_native_value = description.value_fn(source) if source else None
+        if source and description.icon_fn:
+            self._attr_icon = description.icon_fn(source)
+        else:
+            self._attr_icon = description.icon
         attributes: dict[str, Any] = {}
         if description.raw_key is not None:
             # The unprettified API value, for automations that match exactly
-            attributes["raw_value"] = source.get(description.raw_key)
+            attributes["raw_value"] = (source or {}).get(description.raw_key)
         if description.attributes_fn is not None and source:
             attributes.update(description.attributes_fn(source))
-        return attributes
+        self._attr_extra_state_attributes = attributes
 
 
 class VeeamItemSensor(VeeamItemEntity, _DescribedSensor):
     """A sensor on a job, copy job, repository, proxy, pool or organization device."""
 
     def __init__(self, coordinator, entry, key, item, description: VeeamSensorDescription):
-        self.entity_description = description
+        self._describe(description)
         super().__init__(
             coordinator, entry, key, item, description.key, description.translation_key
         )
 
     def _source(self) -> dict[str, Any] | None:
         return self.item
+
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
+        self._set_described_attrs()
 
 
 class VeeamOrganizationSyncSensor(OrganizationSyncMixin, VeeamItemSensor):
@@ -768,22 +771,30 @@ class VeeamServerSensor(VeeamServerEntity, _DescribedSensor):
     """A sensor on the server device."""
 
     def __init__(self, coordinator, entry, description: VeeamSensorDescription):
-        self.entity_description = description
+        self._describe(description)
         super().__init__(coordinator, entry, description.key, description.translation_key)
 
     def _source(self) -> dict[str, Any] | None:
         return self.server_info
+
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
+        self._set_described_attrs()
 
 
 class VeeamLicenseSensor(VeeamLicenseEntity, _DescribedSensor):
     """A sensor on the license device."""
 
     def __init__(self, coordinator, entry, description: VeeamSensorDescription):
-        self.entity_description = description
+        self._describe(description)
         super().__init__(coordinator, entry, description.key, description.translation_key)
 
     def _source(self) -> dict[str, Any] | None:
         return self.license_info
+
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
+        self._set_described_attrs()
 
 
 class VeeamLastSuccessfulPollSensor(VeeamServerEntity, SensorEntity):
@@ -807,10 +818,10 @@ class VeeamLastSuccessfulPollSensor(VeeamServerEntity, SensorEntity):
     def available(self) -> bool:
         return True
 
-    @property
-    def native_value(self):
+    def _update_attrs(self) -> None:
+        super()._update_attrs()
         diagnostics = (self.coordinator.data or {}).get("diagnostics") or {}
-        return diagnostics.get("last_successful_poll")
+        self._attr_native_value = diagnostics.get("last_successful_poll")
 
 
 class VeeamProtectedCountSensor(CoordinatorEntity[VeeamProtectedCountsCoordinator], SensorEntity):
@@ -846,15 +857,24 @@ class VeeamProtectedCountSensor(CoordinatorEntity[VeeamProtectedCountsCoordinato
             return False
         return bool((data.get("fetch_ok") or {}).get(self._kind))
 
-    @property
-    def native_value(self) -> int | None:
+    def _update_attrs(self) -> None:
+        """Set the count and when it was taken from the counts coordinator's data."""
         data = self.coordinator.data
-        if not data:
-            return None
         # Absent means none of this kind, once the kind was counted
-        return ((data.get("counts") or {}).get(self._org_id) or {}).get(self._kind, 0)
+        self._attr_native_value = (
+            ((data.get("counts") or {}).get(self._org_id) or {}).get(self._kind, 0)
+            if data
+            else None
+        )
+        self._attr_extra_state_attributes = {"counted_at": (data or {}).get("counted_at")}
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        data = self.coordinator.data or {}
-        return {"counted_at": data.get("counted_at")}
+    async def async_added_to_hass(self) -> None:
+        """Compute the first values before Home Assistant writes the initial state."""
+        await super().async_added_to_hass()
+        self._update_attrs()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Recompute the values, then write the state."""
+        self._update_attrs()
+        super()._handle_coordinator_update()

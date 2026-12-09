@@ -14,9 +14,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
-import httpx
+import httpx2
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from veeam_365.exceptions import VeeamAuthenticationError, VeeamSessionError
 
 from custom_components.veeam_365.const import DOMAIN, REQUEST_TIMEOUT
@@ -77,10 +77,10 @@ def state(hass: HomeAssistant, entity_id: str) -> str | None:
     return current.state if current else None
 
 
-def http_error(status: int) -> httpx.HTTPStatusError:
-    request = httpx.Request("POST", "https://veeam.example.com:4443/v8/Token")
-    return httpx.HTTPStatusError(
-        f"{status}", request=request, response=httpx.Response(status, request=request)
+def http_error(status: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("POST", "https://veeam.example.com:4443/v8/Token")
+    return httpx2.HTTPStatusError(
+        f"{status}", request=request, response=httpx2.Response(status, request=request)
     )
 
 
@@ -205,8 +205,8 @@ async def test_refused_credentials_start_reauth(hass: HomeAssistant, server: Fak
 @pytest.mark.parametrize(
     "error",
     [
-        httpx.ConnectError("connection refused"),
-        httpx.ReadTimeout("timed out"),
+        httpx2.ConnectError("connection refused"),
+        httpx2.ReadTimeout("timed out"),
         TimeoutError(),
         http_error(503),
         VeeamSessionError("undecodable"),
@@ -245,7 +245,7 @@ async def test_unload_closes_the_client(hass: HomeAssistant, server: FakeServer)
 async def test_unreachable_during_polling(hass: HomeAssistant, server: FakeServer) -> None:
     """The live failure: everything unknown, yet Connected and Health OK stayed on."""
     entry = await setup_entry(hass)
-    server.overrides["job.job_get"] = httpx.ConnectError("connection refused")
+    server.overrides["job.job_get"] = httpx2.ConnectError("connection refused")
 
     await refresh(hass, entry)
 
@@ -577,7 +577,7 @@ async def test_a_refused_action_is_reported(hass: HomeAssistant, server: FakeSer
 
 @pytest.mark.parametrize(
     "error",
-    [httpx.ConnectError("refused"), VeeamSessionError("undecodable"), TimeoutError()],
+    [httpx2.ConnectError("refused"), VeeamSessionError("undecodable"), TimeoutError()],
     ids=lambda err: type(err).__name__,
 )
 async def test_an_action_that_fails_to_send_is_reported(
@@ -1232,7 +1232,7 @@ async def test_an_unreachable_server_while_counting_fails_only_the_count(
 ) -> None:
     entry = await setup_entry(hass)
     await count(hass, entry)
-    server.overrides[PROTECTED_USERS] = httpx.ConnectError("refused")
+    server.overrides[PROTECTED_USERS] = httpx2.ConnectError("refused")
 
     await count(hass, entry)
 

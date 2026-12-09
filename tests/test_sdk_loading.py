@@ -22,7 +22,7 @@ REPO = Path(__file__).parent.parent
 
 SCRIPT = r"""
 import asyncio, importlib, json, sys
-import httpx
+import httpx2
 
 from custom_components.veeam_365.sdk import READ_OPERATIONS, load_sdk
 
@@ -37,15 +37,15 @@ TOKEN = {
 
 def handle(request):
     if request.url.path.endswith("/token"):
-        return httpx.Response(200, json=TOKEN)
-    return httpx.Response(200, json=[])
+        return httpx2.Response(200, json=TOKEN)
+    return httpx2.Response(200, json=[])
 
 async def main():
     client = sdk.client_class(
         host="https://veeam.example.com:4443", username="u", password="p",
         api_version=API, verify_ssl=False, timeout=5,
     )
-    client._httpx_args = {"transport": httpx.MockTransport(handle)}
+    client._httpx_args = {"transport": httpx2.MockTransport(handle)}
     try:
         await client.connect()
     except Exception:

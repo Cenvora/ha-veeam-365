@@ -42,7 +42,7 @@ async def async_resolve_api_version(hass: HomeAssistant, data: dict[str, Any]) -
     behind a proxy that rewrites statuses reports nothing useful, and the static default is
     used instead of failing setup.
 
-    Probes go through Home Assistant's shared httpx client rather than one the library
+    Probes go through Home Assistant's shared httpx2 client rather than one the library
     would create, which loads certificates from disk inside the event loop.
     """
     api_version = data.get(CONF_API_VERSION, AUTO_API_VERSION)

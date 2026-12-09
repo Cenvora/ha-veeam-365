@@ -8,9 +8,9 @@ from unittest.mock import patch
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-import httpx
+import httpx2
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from veeam_365.exceptions import VeeamAuthenticationError
 
 from custom_components.veeam_365.const import DOMAIN
@@ -64,7 +64,7 @@ async def test_refused_credentials(hass: HomeAssistant, server: FakeServer) -> N
 
 @pytest.mark.parametrize(
     "error",
-    [httpx.ConnectError("refused"), TimeoutError(), OSError("unreachable")],
+    [httpx2.ConnectError("refused"), TimeoutError(), OSError("unreachable")],
     ids=lambda err: type(err).__name__,
 )
 async def test_unreachable_server(hass: HomeAssistant, server: FakeServer, error) -> None:
@@ -77,7 +77,7 @@ async def test_unreachable_server(hass: HomeAssistant, server: FakeServer, error
 
 
 async def test_wrong_port_is_named(hass: HomeAssistant, server: FakeServer) -> None:
-    server.connect_error = httpx.ConnectError("refused")
+    server.connect_error = httpx2.ConnectError("refused")
 
     with patch(
         "custom_components.veeam_365.config_flow.detect_rest_api",

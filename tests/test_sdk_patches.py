@@ -7,6 +7,7 @@ throwaway names so patches do not leak between tests.
 
 from __future__ import annotations
 
+import datetime
 import importlib
 import importlib.util
 
@@ -106,7 +107,33 @@ def test_patch_is_idempotent():
     unset = unset_of("veeam_365.v8")
 
     assert sdk_patches.patch_null_values(module, unset) is True
+    patched_datetime = module.datetime
+    patched_uuid = module.UUID
+
     assert sdk_patches.patch_null_values(module, unset) is False
+    assert module.datetime is patched_datetime
+    assert module.UUID is patched_uuid
+
+
+def test_patched_datetime_reads_a_null_as_unset_and_is_otherwise_the_real_class():
+    module = fresh_model_module("veeam_365.v8", "rest_job")
+    unset = unset_of("veeam_365.v8")
+
+    # Unpatched: the exact TypeError the generated parser raises on a null
+    with pytest.raises(TypeError, match="fromisoformat: argument must be str"):
+        module.datetime.datetime.fromisoformat(None)
+
+    sdk_patches.patch_null_values(module, unset)
+    patched = module.datetime.datetime
+
+    assert patched.fromisoformat(None) is unset
+    parsed = patched.fromisoformat("2026-12-09T10:00:00+00:00")
+    assert parsed == datetime.datetime(2026, 12, 9, 10, tzinfo=datetime.UTC)
+    assert isinstance(parsed, patched)
+    assert patched(2026, 1, 1) == datetime.datetime(2026, 1, 1)
+    assert module.datetime.UTC is datetime.UTC
+    # The real module is untouched for every other importer
+    assert datetime.datetime.fromisoformat is not patched.fromisoformat
 
 
 def test_enum_members_are_still_reachable_through_the_patched_name():
