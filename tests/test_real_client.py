@@ -1,4 +1,4 @@
-"""End to end through the real veeam-365 VeeamClient, over an httpx mock transport.
+"""End to end through the real veeam-365 VeeamClient, over an httpx2 mock transport.
 
 The other behavioural tests replace VeeamClient. These keep it, so they cover what the
 integration actually depends on: how the client authenticates, what it raises, and — the
@@ -13,8 +13,8 @@ import json
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
-import httpx
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+import httpx2
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.veeam_365 import sdk as sdk_module
 from custom_components.veeam_365.const import DOMAIN
@@ -31,15 +31,15 @@ class Server:
         self.refuse_login = False
         self.requests: list[str] = []
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         self.requests.append(f"{request.method} {path}")
 
         if path == "/v8/token":
             if self.refuse_login:
-                return httpx.Response(400, json={"message": "Invalid credentials"})
+                return httpx2.Response(400, json={"message": "Invalid credentials"})
             self.tokens_issued += 1
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "access_token": f"token-{self.tokens_issued}",
@@ -54,7 +54,7 @@ class Server:
         if path == "/v8/Jobs" and self.reject_next_jobs:
             # How VB365 answers a token it no longer accepts: 401 with an empty body
             self.reject_next_jobs -= 1
-            return httpx.Response(401, content=b"")
+            return httpx2.Response(401, content=b"")
 
         pages = {
             "/v8/Jobs": [job_json()],
@@ -65,14 +65,14 @@ class Server:
             offset = int(request.url.params.get("offset", 0))
             limit = int(request.url.params.get("limit", 30))
             items = pages[path][offset : offset + limit]
-            return httpx.Response(200, json={"offset": offset, "limit": limit, "results": items})
+            return httpx2.Response(200, json={"offset": offset, "limit": limit, "results": items})
         if path == "/v8/ServiceInstance":
-            return httpx.Response(200, json={"version": "8.1.0.305"})
+            return httpx2.Response(200, json={"version": "8.1.0.305"})
         if path == "/v8/License":
-            return httpx.Response(200, json=license_json())
+            return httpx2.Response(200, json=license_json())
         if path == "/v8/License/AutoUpdate":
-            return httpx.Response(200, json={"isEnabled": False})
-        return httpx.Response(404, content=json.dumps({"message": "not found"}).encode())
+            return httpx2.Response(200, json={"isEnabled": False})
+        return httpx2.Response(404, content=json.dumps({"message": "not found"}).encode())
 
 
 def _patch_transport(monkeypatch, server: Server) -> None:
@@ -80,7 +80,7 @@ def _patch_transport(monkeypatch, server: Server) -> None:
 
     def create_client(sdk, data):
         client = real_create_client(sdk, data)
-        client._httpx_args = {"transport": httpx.MockTransport(server.handle)}
+        client._httpx_args = {"transport": httpx2.MockTransport(server.handle)}
         return client
 
     monkeypatch.setattr("custom_components.veeam_365.create_client", create_client)

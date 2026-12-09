@@ -8,7 +8,7 @@
 Veeam Backup for Microsoft 365 Integration for Home Assistant
 </h1>
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Cenvora&repository=ha-veeam-365&category=integration)
 
 A Home Assistant custom integration that monitors Veeam Backup for Microsoft 365 servers. This integration provides real-time monitoring of backup jobs and their status directly in Home Assistant. 
 
@@ -27,23 +27,27 @@ This project is an independent, open source project. It is not affiliated with, 
 
 ## Requirements
 
-- Home Assistant 2026.1 or newer
+- Home Assistant 2026.11 or newer
 - Veeam Backup for Microsoft 365 server with REST API enabled (Community Edition not supported)
 
 ## Installation
-### HACS (Recommended)
+### Marketplace (Recommended)
 
-Have [HACS](https://hacs.xyz/) installed, this will allow you to update easily.
+Home Assistant 2026.11 and newer has the Marketplace built in, under **Settings > Marketplace**
+(it replaces HACS and uses the same catalog), so updates show up like any other.
 
-* Adding ha-veeam-365 to HACS can be using this button:
+* Open ha-veeam-365 in your Marketplace with this button:
 
-[![image](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cenvora&repository=ha-veeam-365&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Cenvora&repository=ha-veeam-365&category=integration)
 
 > [!NOTE]
-> If the button above doesn't work, add `https://github.com/Cenvora/ha-veeam-365` as a custom repository of type Integration in HACS.
+> If the button above doesn't work, add `https://github.com/Cenvora/ha-veeam-365` as a custom repository of type Integration in **Settings > Marketplace**.
 
 * Click install on the `Veeam Backup for M365` integration.
 * Restart Home Assistant.
+* Set it up with this button, or under **Settings > Devices & services > Add integration**:
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=veeam_365)
 
 <details><summary>Manual Install</summary>
 
@@ -309,8 +313,8 @@ Click **Import blueprint**, then create automations from it under
 **Settings → Automations & scenes → Blueprints**.
 
 > [!NOTE]
-> Blueprints are not installed by HACS — Home Assistant has no mechanism for an integration to
-> ship them, and HACS has no blueprint category. The import links below fetch them from this
+> Blueprints are not installed by the Marketplace — Home Assistant has no mechanism for an integration to
+> ship them, and the Marketplace has no blueprint category. The import links below fetch them from this
 > repository directly.
 
 ### Backup job failed
@@ -448,7 +452,7 @@ This project uses automated testing and formatting:
 
 - **Ruff**: Code formatting and linting (line length: 100)
 - **ty**: Type checking
-- **pytest**: Tests, using `pytest-homeassistant-custom-component`
+- **pytest**: Tests, using `pytest-homeassistant`
 - **HACS Action**: HACS integration validation
 - **Hassfest**: Home Assistant manifest validation
 

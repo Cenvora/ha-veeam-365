@@ -94,6 +94,7 @@ def test_connectivity_sensors_can_report_off():
     for entity in ("VeeamServerHealthOkSensor", "VeeamServerConnectedSensor"):
         sensor = _instance(entity)
         sensor.coordinator.last_update_success = False
+        sensor._update_attrs()
         assert sensor.available is True
         assert sensor.is_on is False
 

@@ -37,8 +37,8 @@ def test_manifest_valid():
     assert manifest["domain"] == "veeam_365"
     assert manifest["config_flow"] is True
     assert "veeam-365" in manifest["requirements"][0]
-    # 0.4.1 brought the exceptions module and the session recovery this integration uses
-    assert ">=0.4.1" in manifest["requirements"][0]
+    # 0.5.0 is the httpx2 release, which Home Assistant 2026.12 needs
+    assert ">=0.5.0" in manifest["requirements"][0]
 
 
 def test_strings_valid():

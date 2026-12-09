@@ -27,7 +27,7 @@ from datetime import timedelta
 from enum import Enum
 from typing import Any
 
-import httpx
+import httpx2
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -184,7 +184,7 @@ def reports_sync_progress(sdk: VeeamSdk) -> bool:
 COLLECTIONS = ("jobs", "copy_jobs", "repositories", "proxies", "proxy_pools", "organizations")
 
 # Errors that mean the server could not be reached or did not answer in time
-TRANSPORT_ERRORS = (httpx.HTTPError, OSError, TimeoutError)
+TRANSPORT_ERRORS = (httpx2.HTTPError, OSError, TimeoutError)
 
 # Errors raised while parsing a response or an item of one. JSONDecodeError is a
 # ValueError, but the SDK turns that into VeeamSessionError before it gets here.
@@ -283,7 +283,7 @@ def error_message(response: Any) -> str:
 
 
 def describe_error(err: BaseException) -> str:
-    """An exception for a log line. Some (TimeoutError, httpx errors) have no message."""
+    """An exception for a log line. Some (TimeoutError, httpx2 errors) have no message."""
     text = str(err)
     return f"{type(err).__name__}: {text}" if text else repr(err)
 

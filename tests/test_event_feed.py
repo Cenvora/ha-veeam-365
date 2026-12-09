@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
-import httpx
+import httpx2
 import pytest
-from pytest_homeassistant_custom_component.common import async_capture_events
+from pytest_homeassistant.common import async_capture_events
 
 from custom_components.veeam_365.const import EVENT_JOB_SESSION
 
@@ -134,7 +134,7 @@ async def test_other_events_do_not_refresh(hass: HomeAssistant, feed: FakeServer
 
 @pytest.mark.parametrize(
     "failure",
-    [httpx.ConnectError("refused"), TimeoutError()],
+    [httpx2.ConnectError("refused"), TimeoutError()],
     ids=lambda err: type(err).__name__,
 )
 async def test_after_a_failure_it_starts_over_and_listing_resumes(
@@ -211,7 +211,7 @@ async def test_sessions_the_feed_reported_survive_a_failed_poll(
     await feed.until_listening()
     await refresh(hass, entry)
     feed.job_sessions.append(job_session_json(NEW_SESSION, JOB_ID, 0, status="Success"))
-    feed.overrides[JOB_SESSION] = httpx.ConnectError("refused")
+    feed.overrides[JOB_SESSION] = httpx2.ConnectError("refused")
     await feed.deliver_events([session_event(status="Success")])
     await hass.async_block_till_done()
 

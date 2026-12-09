@@ -95,6 +95,24 @@ class VeeamEntity(CoordinatorEntity[VeeamCoordinator]):
             return False
         return not self.endpoint or fetch_succeeded(self.coordinator.data, self.endpoint)
 
+    def _update_attrs(self) -> None:
+        """Set the _attr_ values from the current coordinator data; entities extend this.
+
+        Home Assistant reads state from the _attr_ values, so each entity recomputes them
+        once per coordinator update instead of on every read.
+        """
+
+    async def async_added_to_hass(self) -> None:
+        """Compute the first values before Home Assistant writes the initial state."""
+        await super().async_added_to_hass()
+        self._update_attrs()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Recompute the values, then write the state."""
+        self._update_attrs()
+        super()._handle_coordinator_update()
+
 
 class VeeamServerEntity(VeeamEntity):
     """An entity on the server device."""

@@ -8,8 +8,8 @@ sends as ``null``. The generated models reproduce the schema faithfully, so each
 raises while parsing — and because a response is parsed as a whole, one null makes the
 entire endpoint's data disappear. The shapes this takes:
 
-* a null timestamp — ``isoparse(None)`` raises
-  ``TypeError: object of type 'NoneType' has no len()``.
+* a null timestamp — ``datetime.datetime.fromisoformat(None)`` raises
+  ``TypeError: fromisoformat: argument must be str``.
 * a null UUID — ``UUID(None)`` raises
   ``TypeError: one of the hex, bytes, bytes_le, fields, or int arguments must be given``.
 * a null nested object — ``SomeModel.from_dict(None)`` raises
@@ -33,10 +33,10 @@ Deliberately *not* done: stripping nulls from the payload before parsing. That l
 simpler but regresses fields that are required and legitimately nullable, where a null is
 valid input and dropping the key raises KeyError instead.
 
-Generated model modules do ``from dateutil.parser import isoparse`` / ``from uuid import
-UUID`` / ``from ..models.rest_thing import RESTThing`` and call them by those names, so
-rebinding the names per module changes only that module's parsing — patching ``dateutil``,
-``uuid`` or a shared enum class globally would affect every other importer of it.
+Generated model modules do ``import datetime`` / ``from uuid import UUID`` /
+``from ..models.rest_thing import RESTThing`` and call them by those names, so rebinding
+the names per module changes only that module's parsing — patching ``datetime``, ``uuid``
+or a shared enum class globally would affect every other importer of it.
 
 Deliberately *not* made tolerant: a ``from_dict`` handed something that is not an object at
 all. That is not a null, it is a payload of an unexpected shape, and swallowing it would
@@ -48,6 +48,7 @@ It is re-raised carrying both.
 
 from __future__ import annotations
 
+import datetime as _datetime
 import logging
 from collections.abc import Mapping
 from enum import Enum
@@ -66,16 +67,9 @@ UNEXPECTED_PAYLOAD_CHARS = 200
 
 
 def _patch_parsers(module: ModuleType, unset: Any) -> None:
-    """Rebind the module's isoparse/UUID so a null parses as absent."""
-    isoparse = getattr(module, "isoparse", None)
-    if isoparse is not None:
-
-        def tolerant_isoparse(value: Any) -> Any:
-            if value is None:
-                return unset
-            return isoparse(value)
-
-        setattr(module, "isoparse", tolerant_isoparse)
+    """Rebind the module's datetime/UUID so a null parses as absent."""
+    if getattr(module, "datetime", None) is _datetime:
+        setattr(module, "datetime", _TolerantDatetimeModule(unset))
 
     uuid_type = getattr(module, "UUID", None)
     if uuid_type is not None:
@@ -86,6 +80,54 @@ def _patch_parsers(module: ModuleType, unset: Any) -> None:
             return uuid_type(value, *args, **kwargs)
 
         setattr(module, "UUID", tolerant_uuid)
+
+
+class _TolerantDatetimeMeta(type):
+    """Metaclass making a stand-in for ``datetime.datetime`` behave like the real class.
+
+    Only ``fromisoformat`` changes, so that a null reads as absent. Everything else —
+    construction, other class attributes, instance and subclass checks — is the real class.
+    """
+
+    _unset: Any
+
+    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+        return _datetime.datetime(*args, **kwargs)
+
+    def __getattr__(cls, name: str) -> Any:
+        return getattr(_datetime.datetime, name)
+
+    def __instancecheck__(cls, instance: Any) -> bool:
+        return isinstance(instance, _datetime.datetime)
+
+    def __subclasscheck__(cls, subclass: type) -> bool:
+        return issubclass(subclass, _datetime.datetime)
+
+    def __repr__(cls) -> str:
+        return "<null-tolerant datetime>"
+
+    def fromisoformat(cls, value: Any) -> Any:
+        if value is None:
+            return cls._unset
+        return _datetime.datetime.fromisoformat(value)
+
+
+class _TolerantDatetimeModule:
+    """Stand-in for the ``datetime`` module as one generated model module sees it.
+
+    The models call ``datetime.datetime.fromisoformat(value)`` through their module-level
+    ``import datetime``; rebinding that name to this object reaches only that module.
+    Every attribute but ``datetime`` is the real module's.
+    """
+
+    def __init__(self, unset: Any) -> None:
+        self.datetime = _TolerantDatetimeMeta("datetime", (), {"_unset": unset})
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_datetime, name)
+
+    def __repr__(self) -> str:
+        return "<null-tolerant datetime module>"
 
 
 class _NullTolerantEnum:
@@ -192,7 +234,7 @@ def patch_null_values(module: ModuleType, unset: Any) -> bool:
     if getattr(module, PATCH_MARKER, False):
         return False
 
-    has_parsers = hasattr(module, "isoparse") or hasattr(module, "UUID")
+    has_parsers = getattr(module, "datetime", None) is _datetime or hasattr(module, "UUID")
     has_enums = any(_is_imported_enum(attribute, module) for attribute in vars(module).values())
     has_models = any(
         isinstance(attribute, type)

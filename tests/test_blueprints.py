@@ -208,13 +208,12 @@ def test_readme_links_every_blueprint():
 
 
 def test_hacs_declares_the_supported_home_assistant_version():
-    """HACS blocks installation on older cores using this value."""
+    """The Marketplace blocks installation on older cores using this value."""
     hacs = json.loads((REPO / "hacs.json").read_text(encoding="utf-8"))
 
     major, minor = hacs["homeassistant"].split(".")[:2]
-    assert (int(major), int(minor)) >= (2026, 1), (
-        "blueprints use the plural trigger/action keys, which need 2024.10+; the project "
-        "targets 2026.1+"
+    assert (int(major), int(minor)) >= (2026, 11), (
+        "the integration imports httpx2, which Home Assistant ships from 2026.11"
     )
 
 
