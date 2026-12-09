@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 
+from packaging.requirements import Requirement
 import pytest
 
 
@@ -36,9 +37,11 @@ def test_manifest_valid():
     # Check specific values
     assert manifest["domain"] == "veeam_365"
     assert manifest["config_flow"] is True
-    assert "veeam-365" in manifest["requirements"][0]
-    # 0.5.0 is the httpx2 release, which Home Assistant 2026.12 needs
-    assert ">=0.5.0" in manifest["requirements"][0]
+    requirement = Requirement(manifest["requirements"][0])
+    assert requirement.name == "veeam-365"
+    # 0.5.0 is the httpx2 release, which Home Assistant 2026.12 needs: nothing older may
+    # satisfy the pin
+    assert not requirement.specifier.contains("0.4.2")
 
 
 def test_strings_valid():
