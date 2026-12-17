@@ -2,10 +2,10 @@
 
 Error handling, in one place:
 
-* ``VeeamAuthenticationError`` — the password login was refused. The SDK has already fallen
+* ``AuthError`` — the password login was refused. The SDK has already fallen
   back from the refresh grant to the password, so this really is the credentials:
   ``ConfigEntryAuthFailed`` starts the reauth flow.
-* ``VeeamSessionError`` — the server rejected the session mid-use. The SDK has dropped it and
+* ``SessionError`` — the server rejected the session mid-use. The SDK has dropped it and
   the next call logs in again, so the poll is retried once straight away (every call here
   is a read, so retrying is safe). A second rejection fails the update; the next poll
   starts from a fresh login again.
@@ -27,7 +27,6 @@ from datetime import timedelta
 from enum import Enum
 from typing import Any
 
-import httpx2
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -35,8 +34,6 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
-
-from veeam_365.exceptions import VeeamAuthenticationError, VeeamError, VeeamSessionError
 
 from .const import (
     DOMAIN,
@@ -58,7 +55,7 @@ from .licensing import (
     license_expiration,
     unsupported_license_reason,
 )
-from .sdk import VeeamSdk
+from .sdk import AuthError, Error, Model, SessionError, TransportError, VeeamError, VeeamSdk, wrap
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -184,10 +181,10 @@ def reports_sync_progress(sdk: VeeamSdk) -> bool:
 COLLECTIONS = ("jobs", "copy_jobs", "repositories", "proxies", "proxy_pools", "organizations")
 
 # Errors that mean the server could not be reached or did not answer in time
-TRANSPORT_ERRORS = (httpx2.HTTPError, OSError, TimeoutError)
+TRANSPORT_ERRORS = (TransportError, OSError, TimeoutError)
 
 # Errors raised while parsing a response or an item of one. JSONDecodeError is a
-# ValueError, but the SDK turns that into VeeamSessionError before it gets here.
+# ValueError, but the SDK reports a body it cannot decode as a VeeamError.
 PARSE_ERRORS = (TypeError, ValueError, KeyError, AttributeError)
 
 BYTES_PER_GIB = 1024**3
@@ -270,7 +267,7 @@ def first_field(obj: Any, *names: str) -> Any:
 
 def is_error_response(response: Any) -> bool:
     """Whether an operation returned the server's error model instead of data."""
-    return type(response).__name__ == "RESTExceptionInfo"
+    return isinstance(response, Error)
 
 
 def error_message(response: Any) -> str:
@@ -283,7 +280,7 @@ def error_message(response: Any) -> str:
 
 
 def describe_error(err: BaseException) -> str:
-    """An exception for a log line. Some (TimeoutError, httpx2 errors) have no message."""
+    """An exception for a log line. Some (TimeoutError) have no message."""
     text = str(err)
     return f"{type(err).__name__}: {text}" if text else repr(err)
 
@@ -350,7 +347,7 @@ def parse_copy_job(copy_job: Any) -> dict[str, Any] | None:
     }
 
 
-def parse_repository(repo: Any) -> dict[str, Any] | None:
+def parse_repository(repo: Any, *, v8: bool = True) -> dict[str, Any] | None:
     repo_id = id_field(repo)
     if repo_id is None:
         return None
@@ -382,7 +379,8 @@ def parse_repository(repo: Any) -> dict[str, Any] | None:
 
     retention_type = text_field(repo, "retention_type")
     is_out_of_sync = bool_field(repo, "is_out_of_sync")
-    is_out_of_order = bool_field(repo, "is_out_of_order")
+    # Only v8 reports whether a repository is in the Invalid state
+    is_out_of_order = bool_field(repo, "is_out_of_order") if v8 else None
 
     return {
         "id": repo_id,
@@ -427,7 +425,7 @@ def _percent(value: Any) -> float | None:
         return None
 
 
-def parse_proxy(proxy: Any) -> dict[str, Any] | None:
+def parse_proxy(proxy: Any, *, v8: bool = True) -> dict[str, Any] | None:
     proxy_id = id_field(proxy)
     if proxy_id is None:
         return None
@@ -445,9 +443,9 @@ def parse_proxy(proxy: Any) -> dict[str, Any] | None:
         "is_online": None if status is None else status == "Online",
         "status_raw": status,
         # Whether this API version reports maintenance mode, usage and version at all (v8).
-        # Read from the model rather than the values, so a v8 proxy that is offline and
-        # reports none of them still gets its sensors, and older versions get none.
-        "reports_details": hasattr(proxy, "maintenance_mode_state"),
+        # Decided by the API version rather than the values, so a v8 proxy that is offline
+        # and reports none of them still gets its sensors, and older versions get none.
+        "reports_details": v8,
         "maintenance_mode": humanize(maintenance, "Unknown"),
         "maintenance_mode_raw": maintenance,
         "cpu_usage_percent": _percent(field(proxy, "cpu_usage_percent")),
@@ -543,16 +541,14 @@ def _sync_result(value: str | None) -> str | None:
     return None if value in (None, "None") else value
 
 
-def parse_sync_state(state: Any) -> dict[str, Any]:
+def parse_sync_state(state: Any, *, v8: bool = True) -> dict[str, Any]:
     """One organization's cache synchronization state, from v7's or v8's shape.
 
     v7 reports the last run only (type, status, lastSyncTime, error). v8 nests it under
     lastSyncState, adds the run in progress or queued (currentSyncState), and breaks it down
     per part (users, groups, group members, sites).
     """
-    last = field(state, "last_sync_state")
-    if last is None and not hasattr(state, "last_sync_state"):
-        # v7
+    if not v8:
         result = _sync_result(text_field(state, "status"))
         sync_type = text_field(state, "type_")
         return {
@@ -568,6 +564,7 @@ def parse_sync_state(state: Any) -> dict[str, Any]:
             "parts": {},
         }
 
+    last = field(state, "last_sync_state")
     result = _sync_result(text_field(last, "result")) if last is not None else None
     sync_type = text_field(last, "type_") if last is not None else None
     current = field(state, "current_sync_state")
@@ -710,7 +707,8 @@ def parse_health(report: Any) -> dict[str, Any]:
     status = text_field(report, "status")
     entries = field(report, "entries")
     checks: dict[str, dict[str, Any]] = {}
-    for name, entry in (getattr(entries, "additional_properties", None) or {}).items():
+    for name, raw in (getattr(entries, "additional_properties", None) or {}).items():
+        entry = wrap(raw)
         checks[str(name)] = {
             "status": text_field(entry, "status"),
             "description": text_field(entry, "description"),
@@ -724,19 +722,19 @@ def parse_health(report: Any) -> dict[str, Any]:
     }
 
 
-def health_report_from_error(response: Any, models: Any) -> Any | None:
+def health_report_from_error(response: Any) -> Any | None:
     """A health report the server sent with an error status code, if that is what it is.
 
-    Health endpoints commonly answer 503 while unhealthy. The generated client parses any
-    non-200 body as the error model, which keeps unknown keys in additional_properties —
-    so an Unhealthy report arrives as a RESTExceptionInfo carrying status and entries.
+    Health endpoints commonly answer 503 while unhealthy. The SDK raises any non-2xx answer
+    as an ApiError that keeps the decoded body, so an Unhealthy report arrives as an Error
+    whose body carries status and entries.
     Reading it back keeps the sensor saying "Problem" instead of going unavailable exactly
     when it matters.
     """
-    body = getattr(response, "additional_properties", None) or {}
-    if "status" not in body or text_field(response, "message"):
+    body = getattr(response, "body", None)
+    if not isinstance(body, dict) or "status" not in body or body.get("message"):
         return None
-    return models.RESTHealthReport.from_dict(body)
+    return Model(body)
 
 
 def parse_items(
@@ -953,12 +951,12 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
             async with asyncio.timeout(UPDATE_TIMEOUT):
                 try:
                     data = await self._fetch_all()
-                except VeeamSessionError as err:
+                except SessionError as err:
                     # The SDK dropped the session; the next call logs in again. Every call
                     # in a poll is a read, so trying once more is safe.
                     _LOGGER.debug("Session rejected (%s); retrying the poll once", err)
                     data = await self._fetch_all()
-        except VeeamAuthenticationError as err:
+        except AuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="authentication_failed",
@@ -966,7 +964,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
                     "username": str(self.config_entry.data.get(CONF_USERNAME, ""))
                 },
             ) from err
-        except VeeamSessionError as err:
+        except SessionError as err:
             raise UpdateFailed(
                 f"The server rejected the session twice in a row: {describe_error(err)}"
             ) from err
@@ -1075,7 +1073,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
             try:
                 data[key] = await fetcher()
                 fetch_ok[key] = True
-            except (VeeamAuthenticationError, VeeamSessionError):
+            except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except EndpointUnsupported:
                 # Not asked, so neither answered nor failed: no fetch_ok entry
@@ -1120,13 +1118,18 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
 
     async def _fetch_repositories(self) -> list[dict[str, Any]]:
         items = await self._fetch_collection("backup_repository.backup_repository_get_repositories")
-        repositories = parse_items("repositories", items, parse_repository)
+        v8 = self.sdk.api_module == "v8"
+        repositories = parse_items(
+            "repositories", items, lambda repo: parse_repository(repo, v8=v8)
+        )
         _LOGGER.debug("Fetched %d repositories", len(repositories))
         return repositories
 
     async def _fetch_proxies(self) -> list[dict[str, Any]]:
         return parse_items(
-            "proxies", await self._fetch_collection("proxy.proxy_get_proxies"), parse_proxy
+            "proxies",
+            await self._fetch_collection("proxy.proxy_get_proxies"),
+            lambda proxy: parse_proxy(proxy, v8=self.sdk.api_module == "v8"),
         )
 
     async def _fetch_proxy_pools(self) -> list[dict[str, Any]]:
@@ -1151,7 +1154,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
             if org_id is not None and self.sdk.has_operation(LICENSING_OPERATION):
                 try:
                     licensing = await self._call(LICENSING_OPERATION, organization_id=org_id)
-                except (VeeamAuthenticationError, VeeamSessionError):
+                except (AuthError, SessionError, *TRANSPORT_ERRORS):
                     raise
                 except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                     _LOGGER.debug(
@@ -1194,8 +1197,8 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         for org in organizations:
             try:
                 state = await self._call(SYNC_STATE_OPERATION, organization_id=org["id"])
-                states[org["id"]] = parse_sync_state(state)
-            except (VeeamAuthenticationError, VeeamSessionError):
+                states[org["id"]] = parse_sync_state(state, v8=False)
+            except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                 errors.append(describe_error(err))
@@ -1237,7 +1240,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
                 hours=JOB_SESSIONS_LOOKBACK_HOURS
             )
             since -= timedelta(minutes=JOB_SESSIONS_OVERLAP_MINUTES)
-            running_filter = self.sdk.models.JobSessionGetStatus.RUNNING
+            running_filter = "Running"
             for kwargs in ({"status": running_filter}, {"end_time_lower_bound": since}):
                 items = await self._fetch_collection(JOB_SESSIONS_OPERATION, **kwargs)
                 for session in parse_items(
@@ -1255,7 +1258,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
                 session = parse_job_session(
                     await self._call(JOB_SESSION_OPERATION, job_sessions_id=session_id), started
                 )
-            except (VeeamAuthenticationError, VeeamSessionError):
+            except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                 _LOGGER.debug("Could not read job session %s: %s", session_id, describe_error(err))
@@ -1293,7 +1296,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         auto_update = None
         try:
             auto_update = await self._call("license_.license_get_auto_update")
-        except (VeeamAuthenticationError, VeeamSessionError):
+        except (AuthError, SessionError, *TRANSPORT_ERRORS):
             raise
         except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
             _LOGGER.debug("Could not fetch license auto-update: %s", describe_error(err))
@@ -1305,7 +1308,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         if response is None:
             raise EndpointError("the server returned no data")
         if is_error_response(response):
-            report = health_report_from_error(response, self.sdk.models)
+            report = health_report_from_error(response)
             if report is None:
                 raise EndpointError(error_message(response))
             response = report
@@ -1343,7 +1346,7 @@ class VeeamProtectedCountsCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[st
             async with asyncio.timeout(PROTECTED_COUNT_TIMEOUT):
                 try:
                     return await self._count_all()
-                except VeeamSessionError as err:
+                except SessionError as err:
                     _LOGGER.debug("Session rejected (%s); counting once more", err)
                     return await self._count_all()
         except TimeoutError as err:
@@ -1364,7 +1367,7 @@ class VeeamProtectedCountsCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[st
         for kind, operation in PROTECTED_OPERATIONS.items():
             try:
                 per_organization = await self._count(operation)
-            except (VeeamAuthenticationError, VeeamSessionError, *TRANSPORT_ERRORS):
+            except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                 _LOGGER.warning("Failed to count protected %s: %s", kind, describe_error(err))

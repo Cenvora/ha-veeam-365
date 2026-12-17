@@ -1,15 +1,14 @@
 """Common fixtures for Veeam Backup for Microsoft 365 tests.
 
 The behavioural tests run the real integration against a fake server. The real veeam-365
-package is loaded — its models parse the fake responses and its operation modules supply
-the functions the integration calls — and only VeeamClient is replaced, by FakeVeeamClient,
-which answers each operation from a handler table instead of the network.
+package answers which operations each API version has, the shim's Model wraps the fake
+JSON as the real client would, and only SdkClient is replaced, by FakeVeeamClient, which
+answers each operation from a handler table instead of the network.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 import copy
 from datetime import datetime, timedelta
 from functools import cache
@@ -18,7 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
-from custom_components.veeam_365.sdk import VeeamSdk, load_sdk
+from custom_components.veeam_365.sdk import Error, VeeamSdk, load_sdk, wrap
 
 JOB_ID = "11111111-1111-1111-1111-111111111111"
 COPY_JOB_ID = "22222222-2222-2222-2222-222222222222"
@@ -122,7 +121,7 @@ def object_repo_json(repo_id: str = OBJECT_REPO_ID, name: str = "S3 Archive", **
 
 
 def proxy_json(proxy_id: str = PROXY_ID, host_name: str = "proxy01", **overrides) -> dict:
-    """A v8 proxy. Older versions' models ignore the fields they do not have."""
+    """A v8 proxy. Older versions' parsers ignore the fields they do not have."""
     data = {
         "id": proxy_id,
         "hostName": host_name,
@@ -402,10 +401,6 @@ class FakeServer:
     def sdk(self) -> VeeamSdk:
         return real_sdk(self.api_module)
 
-    @property
-    def models(self):
-        return self.sdk.models
-
     # -- the event feed ------------------------------------------------------
 
     @property
@@ -431,7 +426,7 @@ class FakeServer:
         return batch  # an error model or an exception
 
     def _events_page(self, events: list[dict]) -> Any:
-        return self.models.EventsGetResponse.from_dict(
+        return wrap(
             {"nextChangeToken": f"token-{self.event_requests}", "limit": 10000, "results": events}
         )
 
@@ -455,7 +450,7 @@ class FakeServer:
 
     def error(self, message: str = "Access denied"):
         """The server's documented error model, as an operation returns it."""
-        return self.models.RESTExceptionInfo.from_dict({"message": message})
+        return Error(message, status=400, body={"message": message})
 
     # -- answering -----------------------------------------------------------
 
@@ -471,37 +466,32 @@ class FakeServer:
         if name == "job_session.job_session_get_by_id":
             for session in self.job_sessions:
                 if session["id"] == str(kwargs["job_sessions_id"]):
-                    return self.models.RESTJobSession.from_dict(session)
+                    return wrap(session)
             return self.error("Job session not found")
         if name == "organization.organization_get":
             return self._organizations(kwargs)
         if name in self.collections:
             return self._collection(name, kwargs)
         if name == "service_instance.service_instance_get":
-            return self.models.RESTServiceInstance.from_dict(
-                {"installationId": INSTALLATION_ID, "version": self.version}
-            )
+            return wrap({"installationId": INSTALLATION_ID, "version": self.version})
         if name == "license_.license_get":
-            return self.models.RESTLicense.from_dict(self.license)
+            return wrap(self.license)
         if name == "license_.license_get_auto_update":
-            return self.models.RESTLicenseAutoUpdate.from_dict({"isEnabled": True})
+            return wrap({"isEnabled": True})
         if name == "health.health_get":
-            return self.models.RESTHealthReport.from_dict(self.health)
+            return wrap(self.health)
         if name.startswith("organization_licensing_information."):
             licensing = self.licensing.get(str(kwargs["organization_id"]))
             if licensing is None:
                 return self.error("Organization not found")
-            return self.models.RESTOrganizationLicensingInformation.from_dict(licensing)
+            return wrap(licensing)
         if name == "organization_sync.organization_sync_get_states":
-            return [
-                self.models.RESTOrganizationSyncState.from_dict(state)
-                for state in self.sync_states.values()
-            ]
+            return wrap(list(self.sync_states.values()))
         if name == "organization_sync.organization_sync_get_state":
             state = self.v7_sync_states.get(str(kwargs["organization_id"]))
             if state is None:
                 return self.error("Organization not found")
-            return self.models.RESTOrganizationSyncState.from_dict(state)
+            return wrap(state)
         # Actions answer 204 No Content, which the SDK returns as None
         return None
 
@@ -509,7 +499,7 @@ class FakeServer:
         """Filtered by status, or by creation time as the documentation describes."""
         sessions = self.job_sessions
         if "status" in kwargs:
-            wanted = kwargs["status"].value
+            wanted = kwargs["status"]
             sessions = [s for s in sessions if s["status"] == wanted]
         if "end_time_lower_bound" in kwargs:
             bound = kwargs["end_time_lower_bound"]
@@ -527,24 +517,21 @@ class FakeServer:
         return self._collection(name, kwargs, items)
 
     def _collection(self, name: str, kwargs: dict, items: list[dict] | None = None) -> Any:
-        item_class, page_class = PAGE_CLASSES[name]
         if items is None:
             items = self.collections[name]
         if not self.sdk.accepts(name, "limit"):
             # v6 and v7 return a plain list
-            return [getattr(self.models, item_class).from_dict(item) for item in items]
+            return wrap(items)
 
         limit = kwargs.get("limit", 30)
         if self.max_page_size is not None:
             limit = min(limit, self.max_page_size)
         offset = kwargs.get("offset", 0)
-        return getattr(self.models, page_class).from_dict(
-            {"offset": offset, "limit": limit, "results": items[offset : offset + limit]}
-        )
+        return wrap({"offset": offset, "limit": limit, "results": items[offset : offset + limit]})
 
 
 class FakeVeeamClient:
-    """Stands in for veeam_365.client.VeeamClient."""
+    """Stands in for custom_components.veeam_365.sdk.SdkClient."""
 
     def __init__(self, server: FakeServer, **kwargs: Any) -> None:
         self.server = server
@@ -558,8 +545,7 @@ class FakeVeeamClient:
             raise self.server.connect_error
         self.connected = True
 
-    async def call(self, fn: Callable[..., Any], **kwargs: Any) -> Any:
-        name = fn.__module__.split(".api.", 1)[1]
+    async def call(self, name: str, **kwargs: Any) -> Any:
         self.server.calls.append((name, kwargs))
         if name == "events.events_get":
             result = await self.server.next_events(kwargs)
@@ -570,6 +556,9 @@ class FakeVeeamClient:
         return result
 
     async def close(self) -> None:
+        """SdkClient.close logs out of a connected session, as auth.logout did."""
+        if self.connected and not self.closed:
+            self.server.calls.append(("auth.logout", {}))
         self.closed = True
 
 
@@ -584,9 +573,10 @@ def server_fixture():
         sdk.client_class = lambda **kwargs: FakeVeeamClient(server, **kwargs)
         if not server.event_feed:
             # As if this server had no feed, so no listener starts
-            sdk._operations = {
-                name: fn for name, fn in sdk._operations.items() if name != "events.events_get"
-            }
+            has_operation = sdk.has_operation
+            sdk.has_operation = lambda name: (
+                name != "events.events_get" and has_operation(name)
+            )
         return sdk
 
     with (

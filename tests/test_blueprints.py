@@ -213,7 +213,7 @@ def test_hacs_declares_the_supported_home_assistant_version():
 
     major, minor = hacs["homeassistant"].split(".")[:2]
     assert (int(major), int(minor)) >= (2026, 11), (
-        "the integration imports httpx2, which Home Assistant ships from 2026.11"
+        "the integration uses blueprint and entity features from Home Assistant 2026.11"
     )
 
 

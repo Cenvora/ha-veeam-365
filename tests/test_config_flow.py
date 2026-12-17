@@ -8,10 +8,9 @@ from unittest.mock import patch
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-import httpx2
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from veeam_365.exceptions import VeeamAuthenticationError
+from veeam_365 import AuthError, TransportError
 
 from custom_components.veeam_365.const import DOMAIN
 
@@ -53,7 +52,7 @@ async def test_user_flow_creates_the_entry(
 
 
 async def test_refused_credentials(hass: HomeAssistant, server: FakeServer) -> None:
-    server.connect_error = VeeamAuthenticationError("refused")
+    server.connect_error = AuthError("refused", 401)
 
     result = await start_user_flow(hass, USER_INPUT)
 
@@ -64,7 +63,7 @@ async def test_refused_credentials(hass: HomeAssistant, server: FakeServer) -> N
 
 @pytest.mark.parametrize(
     "error",
-    [httpx2.ConnectError("refused"), TimeoutError(), OSError("unreachable")],
+    [TransportError("refused"), TimeoutError(), OSError("unreachable")],
     ids=lambda err: type(err).__name__,
 )
 async def test_unreachable_server(hass: HomeAssistant, server: FakeServer, error) -> None:
@@ -77,7 +76,7 @@ async def test_unreachable_server(hass: HomeAssistant, server: FakeServer, error
 
 
 async def test_wrong_port_is_named(hass: HomeAssistant, server: FakeServer) -> None:
-    server.connect_error = httpx2.ConnectError("refused")
+    server.connect_error = TransportError("refused")
 
     with patch(
         "custom_components.veeam_365.config_flow.detect_rest_api",
@@ -117,7 +116,7 @@ async def test_reauth_with_wrong_credentials_stays_on_the_form(
         domain=DOMAIN, data=dict(ENTRY_DATA), unique_id="veeam.example.com:4443"
     )
     entry.add_to_hass(hass)
-    server.connect_error = VeeamAuthenticationError("refused")
+    server.connect_error = AuthError("refused", 401)
 
     result = await entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(

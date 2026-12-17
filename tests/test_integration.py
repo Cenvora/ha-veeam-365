@@ -6,7 +6,6 @@ Run against the fake server in conftest.py, which answers through the real veeam
 from __future__ import annotations
 
 from datetime import timedelta
-import ssl
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -14,12 +13,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
-import httpx2
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from veeam_365.exceptions import VeeamAuthenticationError, VeeamSessionError
+from veeam_365 import ApiError, AuthError, SessionError, TransportError
 
 from custom_components.veeam_365.const import DOMAIN, REQUEST_TIMEOUT
+from custom_components.veeam_365.sdk import Error
 
 from .conftest import (
     COPY_JOB_ID,
@@ -77,11 +76,8 @@ def state(hass: HomeAssistant, entity_id: str) -> str | None:
     return current.state if current else None
 
 
-def http_error(status: int) -> httpx2.HTTPStatusError:
-    request = httpx2.Request("POST", "https://veeam.example.com:4443/v8/Token")
-    return httpx2.HTTPStatusError(
-        f"{status}", request=request, response=httpx2.Response(status, request=request)
-    )
+def http_error(status: int) -> ApiError:
+    return ApiError(f"HTTP {status}", status, "", body=None)
 
 
 # ---------------------------------------------------------------------------
@@ -117,10 +113,10 @@ async def test_setup_creates_prefixed_entities(hass: HomeAssistant, server: Fake
     assert device is not None and device.name == "VB365 Job Daily Mail"
     assert device.model == "Backup Job"
 
-    # The client is built with a timeout and Home Assistant's shared SSL context
+    # The client is built with a timeout and the entry's TLS setting
     client = server.clients[-1]
     assert client.kwargs["timeout"] == REQUEST_TIMEOUT
-    assert isinstance(client.kwargs["verify_ssl"], ssl.SSLContext)
+    assert client.kwargs["verify_tls"] is True
     assert client.kwargs["api_version"] == "v8"
 
 
@@ -149,6 +145,12 @@ async def test_list_responses_of_older_versions(
 ) -> None:
     """v6 and v7 return plain lists, which used to read as empty."""
     server.license = {"status": "Valid", "type": "Subscription", "totalNumber": 10}
+    if version == "6":
+        # v6 jobs have no lastBackup; the fake otherwise answers in the v8 shape
+        jobs = server.collections["job.job_get"]
+        server.collections["job.job_get"] = [
+            {k: v for k, v in job.items() if k != "lastBackup"} for job in jobs
+        ]
     await setup_entry(hass, api_version=version)
 
     assert state(hass, f"sensor.{JOB}_last_status") == "Success"
@@ -193,7 +195,7 @@ async def test_paging_follows_a_server_capped_page_size(
 
 
 async def test_refused_credentials_start_reauth(hass: HomeAssistant, server: FakeServer) -> None:
-    server.connect_error = VeeamAuthenticationError("Veeam login failed")
+    server.connect_error = AuthError("Veeam login failed", 401)
     entry = await setup_entry(hass)
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
@@ -205,11 +207,11 @@ async def test_refused_credentials_start_reauth(hass: HomeAssistant, server: Fak
 @pytest.mark.parametrize(
     "error",
     [
-        httpx2.ConnectError("connection refused"),
-        httpx2.ReadTimeout("timed out"),
+        TransportError("connection refused"),
+        TransportError("timed out"),
         TimeoutError(),
         http_error(503),
-        VeeamSessionError("undecodable"),
+        SessionError("undecodable"),
         OSError("no route to host"),
     ],
     ids=lambda err: type(err).__name__,
@@ -245,7 +247,7 @@ async def test_unload_closes_the_client(hass: HomeAssistant, server: FakeServer)
 async def test_unreachable_during_polling(hass: HomeAssistant, server: FakeServer) -> None:
     """The live failure: everything unknown, yet Connected and Health OK stayed on."""
     entry = await setup_entry(hass)
-    server.overrides["job.job_get"] = httpx2.ConnectError("connection refused")
+    server.overrides["job.job_get"] = TransportError("connection refused")
 
     await refresh(hass, entry)
 
@@ -264,7 +266,7 @@ async def test_a_rejected_session_is_retried_once(hass: HomeAssistant, server: F
     def flaky(**kwargs):
         attempts.append(kwargs)
         if len(attempts) == 1:
-            return VeeamSessionError("Expecting value: line 1 column 1 (char 0)")
+            return SessionError("Expecting value: line 1 column 1 (char 0)")
         del server.overrides["job.job_get"]
         return server.answer("job.job_get", kwargs)
 
@@ -280,7 +282,7 @@ async def test_a_session_rejected_twice_fails_the_update(
     hass: HomeAssistant, server: FakeServer
 ) -> None:
     entry = await setup_entry(hass)
-    server.overrides["job.job_get"] = VeeamSessionError("Expecting value")
+    server.overrides["job.job_get"] = SessionError("Expecting value")
 
     await refresh(hass, entry)
 
@@ -294,7 +296,7 @@ async def test_refused_credentials_while_polling_start_reauth(
     hass: HomeAssistant, server: FakeServer
 ) -> None:
     entry = await setup_entry(hass)
-    server.overrides["job.job_get"] = VeeamAuthenticationError("refused")
+    server.overrides["job.job_get"] = AuthError("refused", 401)
 
     await refresh(hass, entry)
 
@@ -536,7 +538,7 @@ async def test_job_buttons_call_the_real_operations(
     await press(hass, f"button.{JOB}_start")
     (start,) = server.calls_to("job.job_start_action")
     assert start["job_id"] == JOB_ID
-    assert start["body"].full is False
+    assert start["body"] == {"full": False}
 
     for verb in ("stop", "enable", "disable"):
         await press(hass, f"button.{JOB}_{verb}")
@@ -560,7 +562,7 @@ async def test_v6_copy_job_start_sends_options(hass: HomeAssistant, server: Fake
 
     (call,) = server.calls_to("copy_job.copy_job_start")
     assert call["id"] == COPY_JOB_ID
-    assert call["body"].full is False
+    assert call["body"] == {"full": False}
 
 
 async def test_a_refused_action_is_reported(hass: HomeAssistant, server: FakeServer) -> None:
@@ -577,7 +579,7 @@ async def test_a_refused_action_is_reported(hass: HomeAssistant, server: FakeSer
 
 @pytest.mark.parametrize(
     "error",
-    [httpx2.ConnectError("refused"), VeeamSessionError("undecodable"), TimeoutError()],
+    [TransportError("refused"), SessionError("undecodable"), TimeoutError()],
     ids=lambda err: type(err).__name__,
 )
 async def test_an_action_that_fails_to_send_is_reported(
@@ -596,7 +598,7 @@ async def test_refused_credentials_on_press_start_reauth(
     hass: HomeAssistant, server: FakeServer
 ) -> None:
     await setup_entry(hass)
-    server.overrides["job.job_stop_action"] = VeeamAuthenticationError("refused")
+    server.overrides["job.job_stop_action"] = AuthError("refused", 401)
 
     with pytest.raises(HomeAssistantError):
         await press(hass, f"button.{JOB}_stop")
@@ -644,10 +646,10 @@ async def test_an_unhealthy_check_is_a_problem(hass: HomeAssistant, server: Fake
 async def test_an_unhealthy_report_sent_as_an_error_is_still_read(
     hass: HomeAssistant, server: FakeServer
 ) -> None:
-    """A 503 carrying the report parses as the error model; it must not read as a failure."""
+    """A 503 carrying the report comes back as an error; it must not read as a failure."""
     entry = await setup_entry(hass)
-    server.overrides["health.health_get"] = server.models.RESTExceptionInfo.from_dict(
-        health_json("Unhealthy", nats="Unhealthy")
+    server.overrides["health.health_get"] = Error(
+        "Service Unavailable", status=503, body=health_json("Unhealthy", nats="Unhealthy")
     )
 
     await refresh(hass, entry)
@@ -1107,7 +1109,7 @@ async def test_synchronize_starts_an_incremental_sync(
 
     (call,) = server.calls_to(SYNC_START)
     assert call["organization_id"] == ORG_ID
-    assert call["body"].to_dict() == {"type": "Incremental"}
+    assert call["body"] == {"type": "Incremental"}
 
 
 async def test_a_refused_synchronize_is_reported(hass: HomeAssistant, server: FakeServer) -> None:
@@ -1232,7 +1234,7 @@ async def test_an_unreachable_server_while_counting_fails_only_the_count(
 ) -> None:
     entry = await setup_entry(hass)
     await count(hass, entry)
-    server.overrides[PROTECTED_USERS] = httpx2.ConnectError("refused")
+    server.overrides[PROTECTED_USERS] = TransportError("refused")
 
     await count(hass, entry)
 
@@ -1345,7 +1347,7 @@ async def test_start_maintenance_waits_rather_than_force_stopping(
     await press(hass, f"button.{LOCAL_REPO}_start_maintenance")
 
     (call,) = server.calls_to(START_MAINTENANCE)
-    assert call["body"].to_dict() == {
+    assert call["body"] == {
         "repositoryIds": [REPO_ID],
         "waitingConfig": {
             "waitForSessionsTimeout": 60,

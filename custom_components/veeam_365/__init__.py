@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import httpx2
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -13,8 +12,6 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, Co
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-
-from veeam_365.exceptions import VeeamAuthenticationError, VeeamError
 
 from .api_version import async_resolve_api_version
 from .const import (
@@ -38,7 +35,7 @@ from .coordinator import (
 )
 from .events import VeeamEventListener, supports_event_feed
 from .licensing import LICENSE_EXPIRED, LICENSE_EXPIRING
-from .sdk import create_client, load_sdk
+from .sdk import AuthError, VeeamError, create_client, load_sdk
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -212,8 +209,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Convert display version (e.g., "8") to module version (e.g., "v8") for VeeamClient
     api_module = API_VERSIONS.get(api_version, DEFAULT_API_MODULE)
 
-    # Everything the SDK imports lazily is imported here, off the event loop, and the
-    # models are patched to tolerate nulls before anything parses a response
+    # Checks the API version is one the installed SDK serves
     try:
         sdk = await hass.async_add_executor_job(load_sdk, api_module)
     except ImportError as err:
@@ -229,14 +225,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await veeam_client.connect()
-    except VeeamAuthenticationError as err:
+    except AuthError as err:
         await veeam_client.close()
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="authentication_failed",
             translation_placeholders={"username": str(entry.data.get(CONF_USERNAME, ""))},
         ) from err
-    except (TimeoutError, VeeamError, httpx2.HTTPError, OSError) as err:
+    except (TimeoutError, VeeamError, OSError) as err:
         # Unreachable, timing out, or answering 5xx: all worth retrying later, none of them
         # a verdict on the credentials
         await veeam_client.close()

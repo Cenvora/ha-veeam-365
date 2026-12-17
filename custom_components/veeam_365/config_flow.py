@@ -6,7 +6,6 @@ import asyncio
 import logging
 from typing import Any
 
-import httpx2
 import probatio
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
@@ -15,10 +14,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
-from homeassistant.helpers.httpx_client import get_async_client
 
-from veeam_365.discovery import DEFAULT_PORTS, detect_rest_api
-from veeam_365.exceptions import VeeamAuthenticationError, VeeamError
+from veeam_365 import DEFAULT_PORTS, detect_rest_api
 
 from .api_version import async_resolve_api_version
 from .const import (
@@ -34,7 +31,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import describe_error
-from .sdk import create_client, load_sdk
+from .sdk import AuthError, VeeamError, create_client, load_sdk
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,9 +92,7 @@ async def async_find_working_port(
         endpoint = await detect_rest_api(
             data[CONF_HOST],
             ports=others,
-            versions=list(API_VERSIONS.values()),
-            verify_ssl=verify_ssl,
-            client=get_async_client(hass, verify_ssl=verify_ssl),
+            verify_tls=bool(verify_ssl),
         )
     except Exception as err:  # noqa: BLE001 - a failed probe just means no advice to give
         _LOGGER.debug("Port probe failed: %r", err)
@@ -123,13 +118,10 @@ async def _raise_wrong_port_if_answering(
     raise WrongPortError(working_port) from err
 
 
-async def _logout(client: Any, sdk: Any) -> None:
+async def _logout(client: Any) -> None:
     """Revoke the validation session, so setup does not race it with a second login."""
-    if not sdk.has_operation("auth.logout"):
-        # v6 has no logout; the session simply expires
-        return
     try:
-        await client.call(sdk.operation("auth.logout"))
+        await client.close()
         await asyncio.sleep(LOGOUT_SETTLE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logging out is a courtesy
         _LOGGER.debug("Could not log out the validation session: %s", describe_error(err))
@@ -168,11 +160,11 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.connect()
         connected = True
-    except VeeamAuthenticationError as err:
+    except AuthError as err:
         # Refused credentials prove the port is right, so there is nothing to probe
         _LOGGER.debug("Authentication failed for %s: %s", data[CONF_USERNAME], err)
         raise InvalidAuth from err
-    except (TimeoutError, VeeamError, httpx2.HTTPError, OSError) as err:
+    except (TimeoutError, VeeamError, OSError) as err:
         _LOGGER.debug(
             "Could not connect to %s:%s: %s", data[CONF_HOST], data[CONF_PORT], describe_error(err)
         )
@@ -180,7 +172,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         raise CannotConnect(describe_error(err)) from err
     finally:
         if connected:
-            await _logout(client, sdk)
+            await _logout(client)
         await client.close()
 
     return {"title": f"Veeam 365 ({data[CONF_HOST]})"}

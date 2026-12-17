@@ -39,9 +39,8 @@ def test_manifest_valid():
     assert manifest["config_flow"] is True
     requirement = Requirement(manifest["requirements"][0])
     assert requirement.name == "veeam-365"
-    # 0.5.0 is the httpx2 release, which Home Assistant 2026.12 needs: nothing older may
-    # satisfy the pin
-    assert not requirement.specifier.contains("0.4.2")
+    # 1.0 is the Rust-core SDK the integration is written against: no 0.x may satisfy the pin
+    assert not requirement.specifier.contains("0.6.1")
 
 
 def test_strings_valid():

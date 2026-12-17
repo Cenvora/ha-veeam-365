@@ -71,7 +71,7 @@ PROTECTED_COUNT_TIMEOUT = 900.0
 _LOGGER = logging.getLogger(__name__)
 
 # Fallback used when the veeam-365 package cannot be inspected. Mirrors the versions shipped
-# by veeam-365 (see veeam_365.versions.VERSION_TO_PACKAGE).
+# by veeam-365 (see veeam_365.KNOWN_VERSIONS).
 FALLBACK_API_VERSIONS = {
     "8": "v8",
     "7": "v7",
@@ -93,13 +93,13 @@ def _discover_api_versions() -> dict[str, str]:
             ordered newest to oldest.
     """
     try:
-        from veeam_365.versions import VERSION_TO_PACKAGE
+        from veeam_365 import KNOWN_VERSIONS
     except ImportError as err:
         _LOGGER.warning("Could not read veeam-365's version table (%r), using defaults", err)
         return dict(FALLBACK_API_VERSIONS)
 
     discovered: list[tuple[int, str, str]] = []
-    for module in VERSION_TO_PACKAGE:
+    for module in KNOWN_VERSIONS:
         match = _API_VERSION_PATTERN.match(module)
         if match:
             discovered.append((int(match.group(1)), match.group(1), module))

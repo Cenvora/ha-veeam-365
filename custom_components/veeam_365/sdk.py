@@ -1,190 +1,334 @@
-"""Loading veeam-365 without blocking the event loop.
+"""The integration's view of veeam-365 1.x.
 
-veeam-365 imports its generated modules lazily: ``VeeamClient.connect()`` imports the auth
-operation and token models, and ``client.api("job").job_get`` imports the operation module
-on attribute access. Each of those is a disk read, which Home Assistant reports as a blocking
-call when it happens in the event loop (``Detected blocking call to import_module ...``).
-Wrapping ``client.api`` in ``asyncio.to_thread`` does not help, because the import happens
-later, on the attribute access, back in the loop.
+veeam-365 1.x is one Rust-backed client for every API revision. It answers with plain dicts
+keyed by the wire's camelCase names and raises on an error status. The coordinator and the
+platforms were written against the 0.x generated models: snake_case attributes, an ``UNSET``
+sentinel for absent fields, parsed timestamps, and an error model returned rather than
+raised. This module keeps that shape, so the rest of the integration reads the same.
 
-So everything the integration will touch is imported here, once, in an executor job, before
-the client connects. The operation functions are resolved here too and handed out by name,
-so nothing on the event loop has to import anything afterwards.
-
-The same pass applies the null-tolerance patches (see sdk_patches.py) to every model, before
-anything parses a response.
+Operations keep their 0.x names, "<api module>.<operation>" (``job.job_get``); only the part
+after the dot reaches the SDK. Which operations and parameters a version has comes from the
+SDK's own table (:func:`veeam_365.supports`), so nothing here imports per-version modules and
+nothing blocks the event loop.
 """
 
 from __future__ import annotations
 
-import importlib
-import logging
-import ssl
-import sys
-from collections.abc import Callable, Mapping
+import datetime as dt
+import enum
+import functools
+import re
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
+from uuid import UUID
 
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
-from homeassistant.util.ssl import get_default_context, get_default_no_verify_context
+
+from veeam_365 import (
+    KNOWN_VERSIONS,
+    ApiError,
+    AuthError,
+    SessionError,
+    TransportError,
+    VeeamClient,
+    VeeamError,
+    supports,
+)
 
 from .const import CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL, REQUEST_TIMEOUT
-from .sdk_patches import patch_models
 
-_LOGGER = logging.getLogger(__name__)
+__all__ = [
+    "KNOWN_VERSIONS",
+    "UNSET",
+    "AuthError",
+    "Error",
+    "Model",
+    "SdkClient",
+    "SessionError",
+    "TransportError",
+    "Unset",
+    "VeeamError",
+    "VeeamSdk",
+    "create_client",
+    "load_sdk",
+    "spec",
+    "wrap",
+]
 
-# Every generated operation the integration calls, as "<api module>.<operation>"
-READ_OPERATIONS = (
-    "job.job_get",
-    "copy_job.copy_job_get",
-    "service_instance.service_instance_get",
-    "license_.license_get",
-    "license_.license_get_auto_update",
-    "backup_repository.backup_repository_get_repositories",
-    "proxy.proxy_get_proxies",
-    "organization.organization_get",
-    "organization_licensing_information.organization_licensing_information_get_license_count",
-    # In every version, but only v8's are used (see coordinator.supports_job_sessions)
-    "job_session.job_session_get",
-    "job_session.job_session_get_by_id",
+
+class Unset:
+    """A field the server left out or sent as null. Falsy, like 0.x's ``Unset``."""
+
+    _instance: Unset | None = None
+
+    def __new__(cls) -> Unset:
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET: Any = Unset()
+
+_SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_DATETIME = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$"
 )
-# Operations only some API versions have, keyed by the first version that has them. load_sdk
-# skips what a version lacks, and callers check has_operation before using one.
-VERSIONED_OPERATIONS: dict[str, str] = {
-    "health.health_get": "v8",
-    "organization_sync.organization_sync_get_state": "v7",
-    "organization_sync.organization_sync_get_states": "v8",
-    "organization_sync.organization_sync_start": "v7",
-    "proxy_pool.proxy_pool_get_proxy_pools": "v8",
-    "protected_data.protected_data_get_protected_users": "v8",
-    "protected_data.protected_data_get_protected_groups": "v8",
-    "protected_data.protected_data_get_protected_sites": "v8",
-    "protected_data.protected_data_get_protected_teams": "v8",
-    "repository_maintenance_session.repository_maintenance_sessions_get": "v8",
-    "repository_maintenance_session.repository_maintenance_sessions_start_action": "v8",
-    "repository_maintenance_session.repository_maintenance_sessions_stop_action": "v8",
-    "events.events_get": "v8",
-}
-ACTION_OPERATIONS = (
-    "job.job_start_action",
-    "job.job_stop_action",
-    "job.job_enable_action",
-    "job.job_disable_action",
-    "copy_job.copy_job_start",
-    "copy_job.copy_job_stop",
-    "copy_job.copy_job_enable",
-    "copy_job.copy_job_disable",
-    "backup_repository.backup_repository_start_synchronize_action",
-)
-# Imported by VeeamClient itself while authenticating, or by the config flow
-AUTH_OPERATIONS = (
-    "auth.token",
-    "auth.logout",
-)
-OPERATIONS = READ_OPERATIONS + ACTION_OPERATIONS + tuple(VERSIONED_OPERATIONS)
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-class VeeamSdk:
-    """The pieces of one veeam-365 API version, imported and ready to use from the loop."""
+@functools.cache
+def snake(name: str) -> str:
+    """The 0.x attribute name for a wire key: ``lastRun`` -> ``last_run``."""
+    return _SPLIT.sub("_", name).replace("-", "_").lower()
+
+
+def camel(name: str) -> str:
+    """The wire key for a snake_case name: ``repository_ids`` -> ``repositoryIds``."""
+    head, *rest = name.rstrip("_").split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _parse_time(text: str) -> Any:
+    """A timestamp string as a datetime (or a date), as 0.x parsed them; else the string."""
+    match = _DATETIME.match(text)
+    if match:
+        base, fraction, zone = match.groups()
+        iso = base.replace(" ", "T")
+        if fraction:
+            iso += "." + fraction[:6].ljust(6, "0")  # .NET sends 7 digits
+        if zone:
+            iso += "+00:00" if zone == "Z" else zone
+        try:
+            return dt.datetime.fromisoformat(iso)
+        except ValueError:
+            return text
+    if _DATE.match(text):
+        try:
+            return dt.date.fromisoformat(text)
+        except ValueError:
+            return text
+    return text
+
+
+def wrap(value: Any) -> Any:
+    """Turn a decoded JSON value into what the 0.x models gave: objects, datetimes, UNSET."""
+    if value is None:
+        return UNSET
+    if isinstance(value, dict):
+        return Model(value)
+    if isinstance(value, list):
+        return [wrap(item) for item in value]
+    if isinstance(value, str):
+        return _parse_time(value) if value[:1].isdigit() else value
+    return value
+
+
+class Model:
+    """Attribute access to one JSON object.
+
+    ``obj.last_run`` reads ``lastRun``; ``obj.type_`` reads ``type``. A key the server left out
+    reads as ``UNSET``, as an unset field did in 0.x.
+    """
+
+    __slots__ = ("_index", "_raw")
+
+    def __init__(self, raw: dict[str, Any]) -> None:
+        self._raw = raw
+        self._index = {snake(key): key for key in raw}
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        key = self._index.get(name.rstrip("_"))
+        if key is None:
+            return UNSET
+        return wrap(self._raw[key])
+
+    @property
+    def additional_properties(self) -> dict[str, Any]:
+        """The raw object, camelCase keys and all (a dict of dicts for a map like entries)."""
+        return self._raw
+
+    def to_dict(self) -> dict[str, Any]:
+        """The object as the server sent it."""
+        return self._raw
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._index)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Model) and other._raw == self._raw
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"Model({self._raw!r})"
+
+
+class Error:
+    """An error status, returned rather than raised, as 0.x's RESTExceptionInfo was.
+
+    ``body`` is the decoded response body when it was JSON: a 503 from /Health carries the
+    Unhealthy report there.
+    """
 
     def __init__(
         self,
-        api_module: str,
-        client_class: type,
-        unset: Any,
-        models: Any,
-        operations: dict[str, Callable[..., Any]],
+        message: str | None,
+        *,
+        status: int | None = None,
+        error_code: str | None = None,
+        body: Any = None,
     ) -> None:
-        self.api_module = api_module
-        self.client_class = client_class
-        self.unset = unset
-        self.models = models
-        self._operations = operations
-        self._parameters = {name: _parameter_names(fn) for name, fn in operations.items()}
+        self.message = message
+        self.error_code = error_code
+        self.status = status
+        self.body = body
 
-    def operation(self, name: str) -> Callable[..., Any]:
-        """The async function for one operation, e.g. ``operation("job.job_get")``.
+    @classmethod
+    def from_api_error(cls, err: ApiError) -> Error:
+        return cls(err.message or str(err), status=err.status, error_code=err.code, body=err.body)
+
+    def __repr__(self) -> str:
+        return f"Error({self.status}, {self.error_code!r}, {self.message!r})"
+
+
+def spec(**fields: Any) -> dict[str, Any]:
+    """A request body from snake_case fields: ``spec(repository_ids=[...])``."""
+    return {camel(name): value for name, value in fields.items() if value is not UNSET}
+
+
+def _to_wire(value: Any) -> Any:
+    """Make an argument JSON-ready: enums by value, UUIDs and timestamps as strings."""
+    if value is None or value is UNSET:
+        return None
+    if isinstance(value, enum.Enum):
+        return value.value
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (dt.datetime, dt.date)):
+        return value.isoformat()
+    if isinstance(value, Model):
+        return value.to_dict()
+    if isinstance(value, dict):
+        return {key: _to_wire(item) for key, item in value.items() if item is not UNSET}
+    if isinstance(value, (list, tuple, set)):
+        return [_to_wire(item) for item in value]
+    return value
+
+
+def _sdk_name(operation: str) -> str:
+    """The SDK's name for an integration operation name: ``job.job_get`` -> ``job_get``."""
+    return operation.rsplit(".", 1)[-1]
+
+
+class VeeamSdk:
+    """What one API version offers, answered from the SDK's operation table."""
+
+    def __init__(self, api_module: str) -> None:
+        self.api_module = api_module
+        # What create_client builds; the tests swap in a fake server's client
+        self.client_class: Callable[..., Any] = SdkClient
+
+    def operation(self, name: str) -> str:
+        """The operation to pass to :meth:`SdkClient.call`, e.g. ``operation("job.job_get")``.
 
         Raises KeyError for an operation this API version does not have.
         """
-        return self._operations[name]
+        if not self.has_operation(name):
+            raise KeyError(name)
+        return name
 
     def has_operation(self, name: str) -> bool:
-        return name in self._operations
+        return supports(self.api_module, _sdk_name(name))
 
     def accepts(self, name: str, parameter: str) -> bool:
-        """Whether an operation takes a parameter — v8 collections take limit/offset."""
-        return parameter in self._parameters.get(name, ())
-
-
-def _parameter_names(fn: Callable[..., Any]) -> frozenset[str]:
-    """The names an operation function accepts.
-
-    Read from the code object rather than inspect.signature, which evaluates annotations —
-    and on Python 3.14, where annotations are lazy, the generated modules that refer to
-    ``Unset`` without importing it raise NameError when they are finally evaluated.
-    """
-    code = getattr(fn, "__code__", None)
-    if code is None:
-        return frozenset()
-    return frozenset(code.co_varnames[: code.co_argcount + code.co_kwonlyargcount])
-
-
-def _import_api_module(package: str, module_path: str):
-    """Import a generated API module.
-
-    From veeam-365 0.5.0 every generated module imports ``Unset`` itself, so a plain import
-    works; older releases needed ``Unset`` put in builtins for the duration of the import.
-    """
-    return importlib.import_module(module_path, package)
+        """Whether an operation takes a parameter (or ``"body"``): v8 collections page."""
+        return supports(self.api_module, _sdk_name(name), parameter.rstrip("_"))
 
 
 def load_sdk(api_module: str) -> VeeamSdk:
-    """Import and patch everything needed for one API version. Blocking: run in an executor.
+    """The SDK for one API version. Raises ImportError when veeam-365 does not know it."""
+    if api_module not in KNOWN_VERSIONS:
+        raise ImportError(f"veeam-365 has no API {api_module}")
+    return VeeamSdk(api_module)
 
-    Raises ImportError when the installed veeam-365 lacks the version entirely.
+
+class SdkClient:
+    """One VB365 session, created by :meth:`connect`.
+
+    ``call(operation, **kwargs)`` returns :class:`Model` objects (or a list of them) and an
+    :class:`Error` for an error status. Transport, authentication and session failures still
+    raise: :class:`TransportError`, :class:`AuthError`, :class:`SessionError`.
     """
-    # Imported here so the SDK exception classes are loaded in the executor too
-    importlib.import_module("veeam_365.exceptions")
-    client_module = importlib.import_module("veeam_365.client")
 
-    package = f"veeam_365.{api_module}"
-    types_module = importlib.import_module(f"{package}.types")
-    importlib.import_module(f"{package}.client")
-    # Importing the package imports every model module eagerly
-    models = importlib.import_module(f"{package}.models")
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        username: str,
+        password: str,
+        api_version: str,
+        verify_tls: bool,
+        timeout: float,
+    ) -> None:
+        self._base_url = base_url
+        self._username = username
+        self._password = password
+        self.api_version = api_version
+        self._verify_tls = verify_tls
+        self._timeout = timeout
+        self._client: VeeamClient | None = None
 
-    patched = patch_models(f"{package}.models", types_module.UNSET, sys.modules)
-    _LOGGER.debug("Patched %d %s model modules to tolerate null values", patched, api_module)
+    async def connect(self) -> None:
+        self._client = await VeeamClient.connect(
+            self._base_url,
+            self._username,
+            self._password,
+            api_version=self.api_version,
+            verify_tls=self._verify_tls,
+            timeout=self._timeout,
+        )
 
-    operations: dict[str, Callable[..., Any]] = {}
-    for name in AUTH_OPERATIONS + OPERATIONS:
+    async def call(self, operation: str, **kwargs: Any) -> Any:
+        if self._client is None:
+            raise SessionError("not connected")
+        params = {
+            name.rstrip("_"): _to_wire(value)
+            for name, value in kwargs.items()
+            if name != "body" and value is not None and value is not UNSET
+        }
+        body = _to_wire(kwargs.get("body"))
         try:
-            module = _import_api_module(package, f"{package}.api.{name}")
-        except ImportError as err:
-            _LOGGER.debug("%s has no %s operation: %r", api_module, name, err)
-            continue
-        operations[name] = module.asyncio
+            result = await self._client.call(_sdk_name(operation), params or None, body)
+        except ApiError as err:
+            return Error.from_api_error(err)
+        return wrap(result)
 
-    return VeeamSdk(api_module, client_module.VeeamClient, types_module.UNSET, models, operations)
-
-
-def ssl_context(verify_ssl: bool) -> ssl.SSLContext:
-    """Home Assistant's shared SSL context, verifying or not.
-
-    Passed to the SDK instead of a bool: httpx2 builds a fresh context from a bool, loading
-    the CA bundle from disk each time, which blocks the event loop.
-    """
-    return get_default_context() if verify_ssl else get_default_no_verify_context()
+    async def close(self) -> None:
+        """Log out. Never raises: it runs on unload and after a failed setup."""
+        client, self._client = self._client, None
+        if client is None:
+            return
+        try:
+            await client.logout()
+        except Exception:  # noqa: BLE001 - the session is gone either way
+            return
 
 
-def create_client(sdk: VeeamSdk, data: Mapping[str, Any]) -> Any:
-    """A VeeamClient for a config entry's (or a flow's) connection details."""
+def create_client(sdk: VeeamSdk, data: Mapping[str, Any]) -> SdkClient:
+    """A client for a config entry's (or a flow's) connection details."""
     return sdk.client_class(
-        host=f"https://{data[CONF_HOST]}:{data[CONF_PORT]}",
+        base_url=f"https://{data[CONF_HOST]}:{data[CONF_PORT]}",
         username=data[CONF_USERNAME],
         password=data[CONF_PASSWORD],
         api_version=sdk.api_module,
-        verify_ssl=ssl_context(data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)),
-        disable_antiforgery_token=True,
+        verify_tls=bool(data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)),
         timeout=REQUEST_TIMEOUT,
     )

@@ -13,15 +13,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import httpx2
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
-from veeam_365.exceptions import VeeamAuthenticationError, VeeamError
 
 from .const import ACTION_TIMEOUT, DOMAIN
 from .coordinator import (
@@ -32,6 +29,7 @@ from .coordinator import (
     supports_repository_maintenance,
 )
 from .entity import VeeamItemEntity, async_track_items
+from .sdk import AuthError, TransportError, VeeamError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +54,7 @@ class VeeamButtonDescription(ButtonEntityDescription):
     # Whether the operation starts a job and takes RESTStartJobOptions
     start_options: bool = False
     # Any other request body, built from the API version's models and the item ID
-    body_fn: Callable[[Any, str], Any] | None = None
+    body_fn: Callable[[str], dict[str, Any]] | None = None
     # What to pass as id_param when it is not the item's own ID, looked up in the coordinator
     # data by item ID. Returning None means there is nothing to act on, and the press fails
     # with ``nothing_message``.
@@ -126,12 +124,14 @@ REPOSITORY_MAINTENANCE_BUTTONS = (
         id_param=None,
         failure_key="repository_start_maintenance_failed",
         name_placeholder="repository_name",
-        body_fn=lambda models, repo_id: models.RESTBackupRepositoryMaintenanceSessionStartRequest(
-            repository_ids=[repo_id],
-            waiting_config=models.RESTBackupRepositoryMaintenanceSessionWaitingConfig(
-                wait_for_sessions_timeout=60, force_stop_sessions=False
-            ),
-        ),
+        body_fn=lambda repo_id: {
+            "repositoryIds": [repo_id],
+            "waitingConfig": {
+                "waitForSessionsTimeout": 60,
+                "forceStopSessions": False,
+                "forceStopSessionsTimeout": 10,
+            },
+        },
     ),
     VeeamButtonDescription(
         key="stop_maintenance",
@@ -157,9 +157,7 @@ ORGANIZATION_BUTTONS = (
         failure_key="organization_synchronize_failed",
         name_placeholder="organization_name",
         # An incremental sync, as the console's Synchronize does by default
-        body_fn=lambda models, _item_id: models.RESTOrganizationSyncOptions(
-            type_=models.RESTOrganizationSyncOptionsType.INCREMENTAL
-        ),
+        body_fn=lambda _item_id: {"type": "Incremental"},
     ),
 )
 
@@ -247,16 +245,16 @@ class VeeamButton(VeeamItemEntity, ButtonEntity):
             kwargs[description.id_param] = target
         if description.start_options and sdk.accepts(description.operation, "body"):
             # An incremental run, as the Start button in the console does
-            kwargs["body"] = sdk.models.RESTStartJobOptions(full=False)
+            kwargs["body"] = {"full": False}
         elif description.body_fn is not None:
-            kwargs["body"] = description.body_fn(sdk.models, self.item_id)
+            kwargs["body"] = description.body_fn(self.item_id)
 
         try:
             async with asyncio.timeout(ACTION_TIMEOUT):
                 result = await self.coordinator.client.call(
                     sdk.operation(description.operation), **kwargs
                 )
-        except VeeamAuthenticationError as err:
+        except AuthError as err:
             self._entry.async_start_reauth(self.hass)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -265,7 +263,7 @@ class VeeamButton(VeeamItemEntity, ButtonEntity):
             ) from err
         except TimeoutError as err:
             raise self._failure(f"no answer within {ACTION_TIMEOUT:.0f} seconds") from err
-        except (VeeamError, httpx2.HTTPError, OSError) as err:
+        except (VeeamError, TransportError, OSError) as err:
             raise self._failure(describe_error(err)) from err
 
         # Documented errors come back as a result, not an exception

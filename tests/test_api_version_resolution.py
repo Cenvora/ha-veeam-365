@@ -32,7 +32,7 @@ DEFAULT = "8"
 def load_resolver(detected=None, raises=None, record=None):
     """Load async_resolve_api_version with detection stubbed out.
 
-    The module imports detect_api_version and get_async_client at the top, so the stubs go
+    The module imports detect_api_version at the top, so the stubs go
     into the namespace the lifted function runs in.
     """
     tree = ast.parse(RESOLVER_PATH.read_text(encoding="utf-8"))
@@ -42,11 +42,9 @@ def load_resolver(detected=None, raises=None, record=None):
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_resolve_api_version"
     )
 
-    async def detect_api_version(base_url, *, verify_ssl=True, versions=None, client=None, **kw):
+    async def detect_api_version(base_url, *, verify_tls=True, **kwargs):
         if record is not None:
-            record.update(
-                base_url=base_url, verify_ssl=verify_ssl, versions=versions, client=client
-            )
+            record.update(base_url=base_url, verify_tls=verify_tls)
         if raises is not None:
             raise raises
         return detected
@@ -65,8 +63,6 @@ def load_resolver(detected=None, raises=None, record=None):
             (display for display, mod in SUPPORTED.items() if mod == module), None
         ),
         "detect_api_version": detect_api_version,
-        # Home Assistant's shared client, tagged with the verify_ssl it was asked for
-        "get_async_client": lambda hass, verify_ssl=True: ("shared-client", verify_ssl),
         "_LOGGER": types.SimpleNamespace(debug=lambda *a, **k: None, info=lambda *a, **k: None),
         "Any": object,
         "HomeAssistant": object,
@@ -95,14 +91,13 @@ def test_auto_resolves_to_the_detected_version():
     assert resolve(resolver, entry()) == "7"
 
 
-def test_detection_is_told_only_supported_versions():
-    """Probing a version the SDK cannot speak would produce an unusable answer."""
+def test_detection_probes_the_configured_address():
+    """The entry's host and port, over HTTPS."""
     record = {}
     resolver = load_resolver(detected="v8", record=record)
 
     resolve(resolver, entry())
 
-    assert record["versions"] == list(SUPPORTED.values())
     assert record["base_url"] == "https://vb365.example.com:4443"
 
 
@@ -113,10 +108,7 @@ def test_verify_ssl_is_passed_through():
 
     resolve(resolver, entry(verify_ssl=False))
 
-    assert record["verify_ssl"] is False
-    # Probed through Home Assistant's shared client, not one the library would build in
-    # the event loop
-    assert record["client"] == ("shared-client", False)
+    assert record["verify_tls"] is False
 
 
 def test_undetectable_server_falls_back_to_the_default():

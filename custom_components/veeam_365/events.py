@@ -29,8 +29,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from veeam_365.exceptions import VeeamError, VeeamSessionError
-
 from .const import (
     EVENT_JOB_SESSION,
     EVENTS_RETRY_MAX_SECONDS,
@@ -49,6 +47,7 @@ from .coordinator import (
     is_error_response,
     text_field,
 )
+from .sdk import SessionError, VeeamError
 
 if TYPE_CHECKING:
     from .coordinator import VeeamCoordinator
@@ -110,7 +109,7 @@ class VeeamEventListener:
                 response = await self._next(token)
             except asyncio.CancelledError:
                 raise
-            except VeeamSessionError as err:
+            except SessionError as err:
                 # The SDK has dropped the session and logs in again on the next call; the
                 # token is still good, so carry on from it after a moment
                 self._failed(err, reset=False)

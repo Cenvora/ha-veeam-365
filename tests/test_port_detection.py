@@ -39,18 +39,15 @@ def _namespace():
         "_LOGGER": types.SimpleNamespace(debug=lambda *a, **k: None),
         "Any": object,
         "HomeAssistant": object,
-        "get_async_client": lambda hass, verify_ssl=True: ("shared-client", verify_ssl),
     }
 
 
 def load_finder(endpoint=None, raises=None, record=None, ports=(4443,)):
     """Load async_find_working_port with veeam_365.discovery stubbed out."""
 
-    async def detect_rest_api(host, *, ports=None, versions=None, verify_ssl=True, client=None):
+    async def detect_rest_api(host, *, ports=None, verify_tls=True, **kwargs):
         if record is not None:
-            record.update(
-                host=host, ports=ports, versions=versions, verify_ssl=verify_ssl, client=client
-            )
+            record.update(host=host, ports=ports, verify_tls=verify_tls)
         if raises is not None:
             raise raises
         return endpoint
@@ -101,7 +98,6 @@ def test_only_the_other_ports_are_probed():
 
     assert record["ports"] == [4443], "should skip the port already known to fail"
     assert record["host"] == "vb365.example.com"
-    assert record["versions"] == list(SUPPORTED.values())
 
 
 def test_probing_is_skipped_when_the_configured_port_is_the_only_candidate():
@@ -119,8 +115,7 @@ def test_verify_ssl_is_passed_through():
 
     asyncio.run(finder(data(verify_ssl=False), 443))
 
-    assert record["verify_ssl"] is False
-    assert record["client"] == ("shared-client", False)
+    assert record["verify_tls"] is False
 
 
 def test_no_answer_gives_no_advice():
@@ -173,7 +168,7 @@ def test_authentication_failures_do_not_trigger_a_port_probe():
     content = CONFIG_FLOW_PATH.read_text(encoding="utf-8")
 
     validate = content[content.index("async def validate_input") :]
-    handler = validate[validate.index("except VeeamAuthenticationError") :]
+    handler = validate[validate.index("except AuthError") :]
     handler = handler[: handler.index("except (TimeoutError")]
 
     assert "_raise_wrong_port_if_answering" not in handler
