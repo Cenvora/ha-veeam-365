@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .auth_grace import auth_refusal_is_final
 from .const import ACTION_TIMEOUT, DOMAIN
 from .coordinator import (
     ACTIVE_MAINTENANCE_STATUSES,
@@ -255,6 +256,8 @@ class VeeamButton(VeeamItemEntity, ButtonEntity):
                     sdk.operation(description.operation), **kwargs
                 )
         except AuthError as err:
+            if not auth_refusal_is_final(self.hass, self._entry.entry_id):
+                raise self._failure(describe_error(err)) from err
             self._entry.async_start_reauth(self.hass)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

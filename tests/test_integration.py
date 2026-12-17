@@ -7,16 +7,19 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from veeam_365 import ApiError, AuthError, SessionError, TransportError
 
+from custom_components.veeam_365.auth_grace import AUTH_GRACE
 from custom_components.veeam_365.const import DOMAIN, REQUEST_TIMEOUT
 from custom_components.veeam_365.sdk import Error
 
@@ -194,14 +197,54 @@ async def test_paging_follows_a_server_capped_page_size(
     assert len(entry.runtime_data["coordinator"].data["jobs"]) == 65
 
 
-async def test_refused_credentials_start_reauth(hass: HomeAssistant, server: FakeServer) -> None:
+def reauth_started(hass: HomeAssistant) -> bool:
+    return any(
+        flow["context"]["source"] == SOURCE_REAUTH
+        for flow in hass.config_entries.flow.async_progress()
+    )
+
+
+PAST_GRACE = AUTH_GRACE + timedelta(minutes=1)
+
+
+async def test_a_first_refused_login_is_retried(hass: HomeAssistant, server: FakeServer) -> None:
+    """A server that is still starting refuses good credentials, so wait before reauth."""
     server.connect_error = AuthError("Veeam login failed", 401)
     entry = await setup_entry(hass)
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-    flows = hass.config_entries.flow.async_progress()
-    assert any(flow["context"]["source"] == SOURCE_REAUTH for flow in flows)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not reauth_started(hass)
     assert server.clients[-1].closed
+
+
+async def test_refused_credentials_start_reauth_after_the_grace(
+    hass: HomeAssistant, server: FakeServer, freezer
+) -> None:
+    server.connect_error = AuthError("Veeam login failed", 401)
+    entry = await setup_entry(hass)
+    freezer.tick(PAST_GRACE)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert reauth_started(hass)
+
+
+async def test_a_login_ends_the_grace(hass: HomeAssistant, server: FakeServer, freezer) -> None:
+    server.connect_error = AuthError("Veeam login failed", 401)
+    entry = await setup_entry(hass)
+    freezer.tick(PAST_GRACE)
+    server.connect_error = None
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    # A later refusal starts a new grace window rather than counting from the old one
+    server.overrides["job.job_get"] = AuthError("refused", 401)
+    await refresh(hass, entry)
+
+    assert not reauth_started(hass)
 
 
 @pytest.mark.parametrize(
@@ -292,18 +335,19 @@ async def test_a_session_rejected_twice_fails_the_update(
     assert state(hass, f"binary_sensor.{SERVER}_connected") == STATE_OFF
 
 
-async def test_refused_credentials_while_polling_start_reauth(
-    hass: HomeAssistant, server: FakeServer
+async def test_refused_credentials_while_polling_start_reauth_after_the_grace(
+    hass: HomeAssistant, server: FakeServer, freezer
 ) -> None:
     entry = await setup_entry(hass)
     server.overrides["job.job_get"] = AuthError("refused", 401)
 
     await refresh(hass, entry)
+    assert not entry.runtime_data["coordinator"].last_update_success
+    assert not reauth_started(hass)
 
-    assert any(
-        flow["context"]["source"] == SOURCE_REAUTH
-        for flow in hass.config_entries.flow.async_progress()
-    )
+    freezer.tick(PAST_GRACE)
+    await refresh(hass, entry)
+    assert reauth_started(hass)
 
 
 async def test_one_failing_endpoint_only_affects_its_entities(
@@ -594,8 +638,8 @@ async def test_an_action_that_fails_to_send_is_reported(
     assert raised.value.translation_key == "repository_rescan_failed"
 
 
-async def test_refused_credentials_on_press_start_reauth(
-    hass: HomeAssistant, server: FakeServer
+async def test_refused_credentials_on_press_start_reauth_after_the_grace(
+    hass: HomeAssistant, server: FakeServer, freezer
 ) -> None:
     await setup_entry(hass)
     server.overrides["job.job_stop_action"] = AuthError("refused", 401)
@@ -603,11 +647,13 @@ async def test_refused_credentials_on_press_start_reauth(
     with pytest.raises(HomeAssistantError):
         await press(hass, f"button.{JOB}_stop")
     await hass.async_block_till_done()
+    assert not reauth_started(hass)
 
-    assert any(
-        flow["context"]["source"] == SOURCE_REAUTH
-        for flow in hass.config_entries.flow.async_progress()
-    )
+    freezer.tick(PAST_GRACE)
+    with pytest.raises(HomeAssistantError):
+        await press(hass, f"button.{JOB}_stop")
+    await hass.async_block_till_done()
+    assert reauth_started(hass)
 
 
 # ---------------------------------------------------------------------------

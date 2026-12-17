@@ -3,8 +3,9 @@
 Error handling, in one place:
 
 * ``AuthError`` — the password login was refused. The SDK has already fallen
-  back from the refresh grant to the password, so this really is the credentials:
-  ``ConfigEntryAuthFailed`` starts the reauth flow.
+  back from the refresh grant to the password. A server that is still starting refuses
+  good credentials too, so this fails the poll until refusals have lasted
+  ``auth_grace.AUTH_GRACE``; only then does ``ConfigEntryAuthFailed`` start reauth.
 * ``SessionError`` — the server rejected the session mid-use. The SDK has dropped it and
   the next call logs in again, so the poll is retried once straight away (every call here
   is a read, so retrying is safe). A second rejection fails the update; the next poll
@@ -35,6 +36,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .auth_grace import auth_accepted, auth_refusal_is_final
 from .const import (
     DOMAIN,
     EVENTS_WAIT_SECONDS,
@@ -957,12 +959,17 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.debug("Session rejected (%s); retrying the poll once", err)
                     data = await self._fetch_all()
         except AuthError as err:
+            placeholders = {"username": str(self.config_entry.data.get(CONF_USERNAME, ""))}
+            if not auth_refusal_is_final(self.hass, self.config_entry.entry_id):
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="credentials_refused_retrying",
+                    translation_placeholders=placeholders,
+                ) from err
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="authentication_failed",
-                translation_placeholders={
-                    "username": str(self.config_entry.data.get(CONF_USERNAME, ""))
-                },
+                translation_placeholders=placeholders,
             ) from err
         except SessionError as err:
             raise UpdateFailed(
@@ -979,6 +986,7 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
                 f"Error communicating with the server: {describe_error(err)}"
             ) from err
 
+        auth_accepted(self.hass, self.config_entry.entry_id)
         self._update_license_issue(data)
         return data
 

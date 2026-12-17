@@ -14,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .api_version import async_resolve_api_version
+from .auth_grace import auth_accepted, auth_refusal_is_final
 from .const import (
     API_VERSIONS,
     AUTO_API_VERSION,
@@ -227,10 +228,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await veeam_client.connect()
     except AuthError as err:
         await veeam_client.close()
+        username = str(entry.data.get(CONF_USERNAME, ""))
+        if not auth_refusal_is_final(hass, entry.entry_id):
+            # Possibly a server that is still starting: retried like an unreachable one
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="credentials_refused_retrying",
+                translation_placeholders={"username": username},
+            ) from err
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN,
             translation_key="authentication_failed",
-            translation_placeholders={"username": str(entry.data.get(CONF_USERNAME, ""))},
+            translation_placeholders={"username": username},
         ) from err
     except (TimeoutError, VeeamError, OSError) as err:
         # Unreachable, timing out, or answering 5xx: all worth retrying later, none of them
@@ -247,6 +256,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             },
         ) from err
     _LOGGER.info("Connected to Veeam server at %s:%s", host, port)
+    auth_accepted(hass, entry.entry_id)
 
     coordinator = VeeamCoordinator(hass, entry, veeam_client, sdk)
     # Protected object counts (v8): hourly, and never in the way of setup or the regular poll
@@ -311,6 +321,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     Deleted here rather than on unload, which also runs on every reload — the warning would
     otherwise disappear and come back on each restart.
     """
+    auth_accepted(hass, entry.entry_id)
     ir.async_delete_issue(hass, DOMAIN, license_issue_id(entry))
     for state in (LICENSE_EXPIRING, LICENSE_EXPIRED):
         ir.async_delete_issue(hass, DOMAIN, expiration_issue_id(entry, state))

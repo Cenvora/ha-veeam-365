@@ -327,6 +327,9 @@
     "connection_error": {
       "message": "无法连接到位于 {host}:{port} 的 Veeam 服务器：{error}"
     },
+    "credentials_refused_retrying": {
+      "message": "The Veeam server refused the credentials for user {username}; retrying in case it is still starting up"
+    },
     "authentication_failed": {
       "message": "Veeam 服务器拒绝了用户 {username} 的凭据"
     },

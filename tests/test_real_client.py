@@ -8,15 +8,15 @@ which used to wedge every poll with "Expecting value: line 1 column 1 (char 0)".
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
+import pytest
 from aiohttp import web
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.veeam_365 import sdk as sdk_module
@@ -147,13 +147,14 @@ async def test_a_rejected_session_recovers_within_the_same_poll(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_refused_login_starts_reauth(hass: HomeAssistant, server: Server) -> None:
+async def test_refused_login_is_retried(hass: HomeAssistant, server: Server) -> None:
+    """The first refusal may be a server still starting up, so setup is retried."""
     server.refuse_login = True
 
     entry = await _setup(hass)
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert any(
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not any(
         flow["context"]["source"] == SOURCE_REAUTH
         for flow in hass.config_entries.flow.async_progress()
     )

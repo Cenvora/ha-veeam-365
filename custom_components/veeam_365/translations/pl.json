@@ -327,6 +327,9 @@
     "connection_error": {
       "message": "Nie udało się połączyć z serwerem Veeam pod adresem {host}:{port}: {error}"
     },
+    "credentials_refused_retrying": {
+      "message": "The Veeam server refused the credentials for user {username}; retrying in case it is still starting up"
+    },
     "authentication_failed": {
       "message": "Serwer Veeam odrzucił dane uwierzytelniające użytkownika {username}"
     },
