@@ -1,7 +1,9 @@
 """The integration's view of veeam-365 1.x.
 
-veeam-365 1.x is one Rust-backed client for every API revision. It answers with plain dicts
-keyed by the wire's camelCase names and raises on an error status. The coordinator and the
+veeam-365 1.x is one Rust-backed client for every API revision. Its raw calls (``call_raw``)
+answer with plain dicts keyed by the wire's camelCase names and raise on an error status. They
+skip the SDK's Pydantic models, which declare only each base type's fields, where this adapter
+reads every subtype field the server sends. The coordinator and the
 platforms were written against the 0.x generated models: snake_case attributes, an ``UNSET``
 sentinel for absent fields, parsed timestamps, and an error model returned rather than
 raised. This module keeps that shape, so the rest of the integration reads the same.
@@ -287,14 +289,16 @@ class SdkClient:
         self._client: VeeamClient | None = None
 
     async def connect(self) -> None:
-        self._client = await VeeamClient.connect(
+        client = VeeamClient(
             self._base_url,
             self._username,
             self._password,
             api_version=self.api_version,
-            verify_tls=self._verify_tls,
+            verify_ssl=self._verify_tls,
             timeout=self._timeout,
         )
+        await client.connect()
+        self._client = client
 
     async def call(self, operation: str, **kwargs: Any) -> Any:
         if self._client is None:
@@ -306,7 +310,7 @@ class SdkClient:
         }
         body = _to_wire(kwargs.get("body"))
         try:
-            result = await self._client.call(_sdk_name(operation), params or None, body)
+            result = await self._client.call_raw(_sdk_name(operation), params or None, body)
         except ApiError as err:
             return Error.from_api_error(err)
         return wrap(result)
