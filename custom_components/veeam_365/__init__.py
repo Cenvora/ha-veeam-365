@@ -220,7 +220,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
-    veeam_client = create_client(sdk, entry.data)
+    veeam_client = create_client(sdk, {**entry.data, **entry.options})
 
     _LOGGER.debug("Connecting to Veeam server at %s:%s (api_version=%s)", host, port, api_module)
     try:

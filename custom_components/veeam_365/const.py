@@ -15,12 +15,19 @@ DEVICE_NAME_PREFIX = "VB365"
 # Configuration keys
 CONF_VERIFY_SSL = "verify_ssl"
 CONF_API_VERSION = "api_version"
+# Opt-outs for the SDK's secure defaults: redirects refused, response bodies capped
+CONF_FOLLOW_REDIRECTS = "follow_redirects"
+CONF_UNLIMITED_RESPONSE = "unlimited_response_size"
 
 # Defaults
 # The REST API service listens on 4443 out of the box. It is configurable in the console, so
 # this only pre-fills the form; existing entries keep whatever port they were created with.
 DEFAULT_PORT = 4443
 DEFAULT_VERIFY_SSL = True
+DEFAULT_FOLLOW_REDIRECTS = False
+DEFAULT_UNLIMITED_RESPONSE = False
+# Response body cap the SDK applies unless the user opts out (0 means unlimited)
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # Newest API version shipped by veeam-365, served by VB365 v8. Bump this together with
 # FALLBACK_API_VERSIONS when veeam-365 adds a version. Users on older servers can select an
 # older version in the config flow; the flow validates the connection, so a version the

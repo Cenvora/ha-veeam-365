@@ -71,7 +71,19 @@ The required `veeam-365` Python library is installed automatically by Home Assis
    - **Password**: Veeam server password
    - **Verify SSL**: Whether to verify SSL certificates (recommended: enabled)
    - **API Version**: Leave on *Automatic* unless you have a reason not to (see below)
+   - **Follow redirects** and **Unlimited response size**: optional, off by default (see below)
 5. Click **Submit**
+
+### Response guards
+
+The veeam-365 library refuses unexpected behavior from the server by default, and both guards
+can be relaxed per entry (when adding the integration, under **Reconfigure**, or under
+**Configure**). Options set under **Configure** take precedence.
+
+| Option | Default | Effect when enabled |
+| --- | --- | --- |
+| **Follow redirects** | off | HTTP redirects are followed. By default they are refused, so a server cannot bounce your credentials to another host. |
+| **Unlimited response size** | off | Removes the 16 MiB cap on a single response body. By default a larger body raises an error instead of exhausting memory. |
 
 ### API version
 
