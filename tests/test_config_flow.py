@@ -44,7 +44,12 @@ async def test_user_flow_creates_the_entry(
     result = await start_user_flow(hass, USER_INPUT)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == USER_INPUT
+    # The guards stay on unless the user opts out
+    assert result["data"] == {
+        **USER_INPUT,
+        "follow_redirects": False,
+        "unlimited_response_size": False,
+    }
     assert result["result"].unique_id == "veeam.example.com:4443"
     client = server.clients[-1]
     assert client.closed, "the validation client must be closed"
@@ -190,4 +195,30 @@ async def test_options_store_auto_verbatim(hass: HomeAssistant, server: FakeServ
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"api_version": "auto"}
+    assert entry.options == {
+        "api_version": "auto",
+        "follow_redirects": False,
+        "unlimited_response_size": False,
+    }
+
+
+async def test_options_store_guard_opt_outs(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=dict(ENTRY_DATA), unique_id="veeam.example.com:4443"
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with patch("custom_components.veeam_365.async_setup_entry", return_value=True):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"api_version": "8", "follow_redirects": True, "unlimited_response_size": True},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["follow_redirects"] is True
+    assert entry.options["unlimited_response_size"] is True
+    # The validation client was built with the opt-outs too
+    assert server.clients[-1].kwargs["follow_redirects"] is True
+    assert server.clients[-1].kwargs["max_response_bytes"] == 0

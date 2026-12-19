@@ -4,5 +4,5 @@
 # Home Assistant release so the tests and the type check run against the HA users run.
 pytest-homeassistant==2026.12.1
 # Keep this in step with the manifest (1.0 is the Rust-core SDK).
-veeam-365>=1.1.0,<2
+veeam-365>=1.2.0,<2
 pyyaml

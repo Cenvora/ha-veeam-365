@@ -10,7 +10,9 @@
           "username": "Nome utente",
           "password": "Password",
           "verify_ssl": "Verifica certificato SSL",
-          "api_version": "Versione API"
+          "api_version": "Versione API",
+          "follow_redirects": "Segui i reindirizzamenti",
+          "unlimited_response_size": "Dimensione risposta illimitata"
         },
         "data_description": {
           "host": "Nome host o indirizzo IP del server Veeam Backup for Microsoft 365",
@@ -18,7 +20,9 @@
           "username": "Nome utente con privilegi di amministratore",
           "password": "Password dell'account utente specificato",
           "verify_ssl": "Abilita la verifica del certificato SSL (disabilitala solo per i certificati autofirmati)",
-          "api_version": "Lascia 'auto' per rilevare la versione API più recente offerta da questo server, oppure scegli una versione per fissarla."
+          "api_version": "Lascia 'auto' per rilevare la versione API più recente offerta da questo server, oppure scegli una versione per fissarla.",
+          "follow_redirects": "Segui i reindirizzamenti HTTP del server (disattivato per impostazione predefinita: i reindirizzamenti vengono rifiutati)",
+          "unlimited_response_size": "Rimuovi il limite di 16 MiB sul corpo delle risposte (disattivato per impostazione predefinita)"
         }
       },
       "reconfigure": {
@@ -29,14 +33,18 @@
           "port": "Porta",
           "username": "Nome utente",
           "password": "Password",
-          "verify_ssl": "Verifica certificato SSL"
+          "verify_ssl": "Verifica certificato SSL",
+          "follow_redirects": "Segui i reindirizzamenti",
+          "unlimited_response_size": "Dimensione risposta illimitata"
         },
         "data_description": {
           "host": "Nome host o indirizzo IP del server Veeam Backup for Microsoft 365",
           "port": "Porta della REST API (predefinita: 4443)",
           "username": "Nome utente amministratore",
           "password": "Password utente",
-          "verify_ssl": "Verifica i certificati SSL"
+          "verify_ssl": "Verifica i certificati SSL",
+          "follow_redirects": "Segui i reindirizzamenti HTTP del server (disattivato per impostazione predefinita: i reindirizzamenti vengono rifiutati)",
+          "unlimited_response_size": "Rimuovi il limite di 16 MiB sul corpo delle risposte (disattivato per impostazione predefinita)"
         }
       },
       "reauth_confirm": {
@@ -70,10 +78,14 @@
         "title": "Opzioni Veeam Backup for Microsoft 365",
         "description": "Configura le impostazioni dell'integrazione Veeam Backup for Microsoft 365.",
         "data": {
-          "api_version": "Versione API"
+          "api_version": "Versione API",
+          "follow_redirects": "Segui i reindirizzamenti",
+          "unlimited_response_size": "Dimensione risposta illimitata"
         },
         "data_description": {
-          "api_version": "Seleziona 'auto' per rilevare nuovamente la versione API più recente offerta da questo server."
+          "api_version": "Seleziona 'auto' per rilevare nuovamente la versione API più recente offerta da questo server.",
+          "follow_redirects": "Segui i reindirizzamenti HTTP del server (disattivato per impostazione predefinita: i reindirizzamenti vengono rifiutati)",
+          "unlimited_response_size": "Rimuovi il limite di 16 MiB sul corpo delle risposte (disattivato per impostazione predefinita)"
         }
       }
     },

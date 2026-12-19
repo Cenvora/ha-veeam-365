@@ -10,7 +10,9 @@
           "username": "Uživatelské jméno",
           "password": "Heslo",
           "verify_ssl": "Ověřit certifikát SSL",
-          "api_version": "Verze API"
+          "api_version": "Verze API",
+          "follow_redirects": "Sledovat přesměrování",
+          "unlimited_response_size": "Neomezená velikost odpovědi"
         },
         "data_description": {
           "host": "Název hostitele nebo IP adresa serveru Veeam Backup for Microsoft 365",
@@ -18,7 +20,9 @@
           "username": "Uživatelské jméno s oprávněními správce",
           "password": "Heslo zadaného uživatelského účtu",
           "verify_ssl": "Povolit ověřování certifikátu SSL (zakažte pouze u certifikátů podepsaných svým držitelem)",
-          "api_version": "Ponechte 'auto' pro zjištění nejnovější verze API, kterou tento server poskytuje, nebo vyberte verzi, kterou chcete pevně nastavit."
+          "api_version": "Ponechte 'auto' pro zjištění nejnovější verze API, kterou tento server poskytuje, nebo vyberte verzi, kterou chcete pevně nastavit.",
+          "follow_redirects": "Sledovat HTTP přesměrování ze serveru (ve výchozím stavu vypnuto: přesměrování jsou odmítnuta)",
+          "unlimited_response_size": "Odstranit limit 16 MiB na těla odpovědí (ve výchozím stavu vypnuto)"
         }
       },
       "reconfigure": {
@@ -29,14 +33,18 @@
           "port": "Port",
           "username": "Uživatelské jméno",
           "password": "Heslo",
-          "verify_ssl": "Ověřit certifikát SSL"
+          "verify_ssl": "Ověřit certifikát SSL",
+          "follow_redirects": "Sledovat přesměrování",
+          "unlimited_response_size": "Neomezená velikost odpovědi"
         },
         "data_description": {
           "host": "Název hostitele nebo IP adresa serveru Veeam Backup for Microsoft 365",
           "port": "Port REST API (výchozí: 4443)",
           "username": "Uživatelské jméno správce",
           "password": "Heslo uživatele",
-          "verify_ssl": "Ověřovat certifikáty SSL"
+          "verify_ssl": "Ověřovat certifikáty SSL",
+          "follow_redirects": "Sledovat HTTP přesměrování ze serveru (ve výchozím stavu vypnuto: přesměrování jsou odmítnuta)",
+          "unlimited_response_size": "Odstranit limit 16 MiB na těla odpovědí (ve výchozím stavu vypnuto)"
         }
       },
       "reauth_confirm": {
@@ -70,10 +78,14 @@
         "title": "Možnosti Veeam Backup for Microsoft 365",
         "description": "Nakonfigurujte nastavení integrace Veeam Backup for Microsoft 365.",
         "data": {
-          "api_version": "Verze API"
+          "api_version": "Verze API",
+          "follow_redirects": "Sledovat přesměrování",
+          "unlimited_response_size": "Neomezená velikost odpovědi"
         },
         "data_description": {
-          "api_version": "Vyberte 'auto' pro opětovné zjištění nejnovější verze API, kterou tento server poskytuje."
+          "api_version": "Vyberte 'auto' pro opětovné zjištění nejnovější verze API, kterou tento server poskytuje.",
+          "follow_redirects": "Sledovat HTTP přesměrování ze serveru (ve výchozím stavu vypnuto: přesměrování jsou odmítnuta)",
+          "unlimited_response_size": "Odstranit limit 16 MiB na těla odpovědí (ve výchozím stavu vypnuto)"
         }
       }
     },
