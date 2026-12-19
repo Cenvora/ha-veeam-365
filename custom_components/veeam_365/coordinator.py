@@ -26,7 +26,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from enum import Enum
-from typing import Any
+from typing import Any, TypeVar
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_USERNAME
@@ -285,6 +285,42 @@ def describe_error(err: BaseException) -> str:
     """An exception for a log line. Some (TimeoutError) have no message."""
     text = str(err)
     return f"{type(err).__name__}: {text}" if text else repr(err)
+
+
+def _first_error(group_error: BaseExceptionGroup) -> BaseException:
+    """The error a TaskGroup of fetches stopped on: an AuthError if any, else the first."""
+    for err in group_error.exceptions:
+        if isinstance(err, AuthError):
+            return err
+    return group_error.exceptions[0]
+
+
+# Per-organization and per-session reads run at once, this many at a time, so a server with
+# hundreds of organizations is not hit with hundreds of requests in one go
+MAX_CONCURRENT_READS = 8
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+
+async def _map_bounded(func: Callable[[T], Awaitable[R]], items: list[T]) -> list[R]:
+    """func on every item, MAX_CONCURRENT_READS at a time; results in item order.
+
+    The first error stops the rest and is raised (an AuthError if any), as a sequential loop
+    would.
+    """
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_READS)
+
+    async def one(item: T) -> R:
+        async with semaphore:
+            return await func(item)
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(one(item)) for item in items]
+    except BaseExceptionGroup as group_error:
+        raise _first_error(group_error) from None
+    return [task.result() for task in tasks]
 
 
 def collection_items(response: Any) -> list[Any]:
@@ -1077,16 +1113,17 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         fetch_ok: dict[str, bool] = {}
         errors: dict[str, str] = {}
 
-        for key, fetcher in fetchers.items():
+        async def run(key: str) -> None:
             try:
-                data[key] = await fetcher()
+                data[key] = await fetchers[key]()
                 fetch_ok[key] = True
+                return
             except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except EndpointUnsupported:
                 # Not asked, so neither answered nor failed: no fetch_ok entry
                 data[key] = ENDPOINT_DEFAULTS[key]
-                continue
+                return
             except EndpointError as err:
                 errors[key] = str(err)
             except VeeamError as err:
@@ -1094,15 +1131,41 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
             except PARSE_ERRORS as err:
                 errors[key] = f"could not parse the response: {describe_error(err)}"
 
-            if key in errors:
-                _LOGGER.warning("Failed to fetch %s: %s", key.replace("_", " "), errors[key])
-                fetch_ok[key] = False
-                # Keep what was last known, so a failed fetch does not look like an empty
-                # collection. The entities go unavailable meanwhile (see entity.py).
-                data[key] = previous.get(key, ENDPOINT_DEFAULTS[key])
+            _LOGGER.warning("Failed to fetch %s: %s", key.replace("_", " "), errors[key])
+            fetch_ok[key] = False
+            # Keep what was last known, so a failed fetch does not look like an empty
+            # collection. The entities go unavailable meanwhile (see entity.py).
+            data[key] = previous.get(key, ENDPOINT_DEFAULTS[key])
+
+        async def chain(*keys: str) -> None:
+            for key in keys:
+                if key in fetchers:
+                    await run(key)
+
+        # The endpoints are independent apart from two chains, so they are asked at once: a
+        # poll takes as long as its slowest chain rather than the sum of every request. The
+        # SDK client serialises token refreshes, so concurrent requests share one login. A
+        # TaskGroup cancels the rest when one raises, which only an authentication, session
+        # or transport error does.
+        chained = {"organizations", "organization_sync", "server_info", "repository_maintenance"}
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(chain("organizations", "organization_sync"))
+                group.create_task(chain("server_info", "repository_maintenance"))
+                for key in fetchers:
+                    if key not in chained:
+                        group.create_task(run(key))
+        except BaseExceptionGroup as group_error:
+            # Re-raise the error itself, so the session retry and reauthentication in
+            # _async_update_data see what they expect; an AuthError outranks the rest
+            raise _first_error(group_error) from None
+
+        # In the fixed order of fetchers, whatever order the requests finished in
+        fetch_ok = {key: fetch_ok[key] for key in fetchers if key in fetch_ok}
+        data = {key: data[key] for key in fetchers}
 
         if not fetch_ok["jobs"] or not any(fetch_ok.values()):
-            failed = "; ".join(f"{key}: {message}" for key, message in errors.items())
+            failed = "; ".join(f"{key}: {errors[key]}" for key in fetchers if key in errors)
             raise UpdateFailed(f"Error fetching data from the server ({failed})")
 
         data["fetch_ok"] = fetch_ok
@@ -1153,25 +1216,35 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         if self.sdk.accepts(ORGANIZATIONS_OPERATION, "extended_view"):
             extended["extended_view"] = True
         items = await self._fetch_collection(ORGANIZATIONS_OPERATION, **extended)
-        organizations: list[dict[str, Any]] = []
-        for org in items:
+        has_licensing = self.sdk.has_operation(LICENSING_OPERATION)
+
+        async def read_licensing(org: Any) -> Any:
             # Licensing is a pair of counters; failing to read it should not cost the
             # organization, so it reads unknown instead
-            licensing = None
             org_id = id_field(org)
-            if org_id is not None and self.sdk.has_operation(LICENSING_OPERATION):
-                try:
-                    licensing = await self._call(LICENSING_OPERATION, organization_id=org_id)
-                except (AuthError, SessionError, *TRANSPORT_ERRORS):
-                    raise
-                except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
-                    _LOGGER.debug(
-                        "Could not fetch licensing for organization %s: %s",
-                        org_id,
-                        describe_error(err),
-                    )
+            if org_id is None or not has_licensing:
+                return None
+            try:
+                return await self._call(LICENSING_OPERATION, organization_id=org_id)
+            except (AuthError, SessionError, *TRANSPORT_ERRORS):
+                raise
+            except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
+                _LOGGER.debug(
+                    "Could not fetch licensing for organization %s: %s",
+                    org_id,
+                    describe_error(err),
+                )
+                return None
+
+        licensings = await _map_bounded(read_licensing, list(items))
+        organizations: list[dict[str, Any]] = []
+        for org, licensing in zip(items, licensings, strict=True):
             organizations.extend(
-                parse_items("organizations", [org], lambda o: parse_organization(o, licensing))
+                parse_items(
+                    "organizations",
+                    [org],
+                    lambda o, licensing=licensing: parse_organization(o, licensing),
+                )
             )
         return organizations
 
@@ -1200,21 +1273,29 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
 
         # v7: one call per organization. One that cannot be read is left out, so its sync
         # entities read unknown; the endpoint only fails when none can be read.
-        states = {}
-        errors: list[str] = []
-        for org in organizations:
+        async def read_state(org: dict[str, Any]) -> dict[str, Any] | str:
+            """The organization's sync state, or why it could not be read."""
             try:
                 state = await self._call(SYNC_STATE_OPERATION, organization_id=org["id"])
-                states[org["id"]] = parse_sync_state(state, v8=False)
+                return parse_sync_state(state, v8=False)
             except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
-                errors.append(describe_error(err))
+                error = describe_error(err)
                 _LOGGER.debug(
-                    "Could not fetch the sync state of organization %s: %s",
-                    org["id"],
-                    errors[-1],
+                    "Could not fetch the sync state of organization %s: %s", org["id"], error
                 )
+                return error
+
+        states = {}
+        errors: list[str] = []
+        for org, result in zip(
+            organizations, await _map_bounded(read_state, organizations), strict=True
+        ):
+            if isinstance(result, str):
+                errors.append(result)
+            else:
+                states[org["id"]] = result
         if organizations and not states:
             raise EndpointError(errors[0])
         return states
@@ -1249,8 +1330,11 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
             )
             since -= timedelta(minutes=JOB_SESSIONS_OVERLAP_MINUTES)
             running_filter = "Running"
-            for kwargs in ({"status": running_filter}, {"end_time_lower_bound": since}):
-                items = await self._fetch_collection(JOB_SESSIONS_OPERATION, **kwargs)
+            listings = await _map_bounded(
+                lambda kwargs: self._fetch_collection(JOB_SESSIONS_OPERATION, **kwargs),
+                [{"status": running_filter}, {"end_time_lower_bound": since}],
+            )
+            for items in listings:
                 for session in parse_items(
                     "job sessions", items, lambda item: parse_job_session(item, started)
                 ):
@@ -1261,16 +1345,19 @@ class VeeamCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[str, Any]]):
         to_read = to_read | {
             s["session_id"] for s in self._job_sessions.values() if s["is_running"]
         }
-        for session_id in sorted(to_read - set(seen)):
+
+        async def read_session(session_id: str) -> dict[str, Any] | None:
             try:
-                session = parse_job_session(
+                return parse_job_session(
                     await self._call(JOB_SESSION_OPERATION, job_sessions_id=session_id), started
                 )
             except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                 _LOGGER.debug("Could not read job session %s: %s", session_id, describe_error(err))
-                continue
+                return None
+
+        for session in await _map_bounded(read_session, sorted(to_read - set(seen))):
             if session is not None:
                 seen[session["session_id"]] = session
 
@@ -1371,23 +1458,35 @@ class VeeamProtectedCountsCoordinator(_VeeamCalls, DataUpdateCoordinator[dict[st
         previous_counts: dict[str, dict[str, int]] = previous.get("counts") or {}
         counts: dict[str, dict[str, int]] = {}
         fetch_ok: dict[str, bool] = {}
+        results: dict[str, dict[str, int]] = {}
 
-        for kind, operation in PROTECTED_OPERATIONS.items():
+        async def count(kind: str, operation: str) -> None:
             try:
-                per_organization = await self._count(operation)
+                results[kind] = await self._count(operation)
             except (AuthError, SessionError, *TRANSPORT_ERRORS):
                 raise
             except (EndpointError, VeeamError, *PARSE_ERRORS) as err:
                 _LOGGER.warning("Failed to count protected %s: %s", kind, describe_error(err))
                 fetch_ok[kind] = False
-                per_organization = {
+                results[kind] = {
                     org_id: org_counts[kind]
                     for org_id, org_counts in previous_counts.items()
                     if kind in org_counts
                 }
             else:
                 fetch_ok[kind] = True
-            for org_id, number in per_organization.items():
+
+        # Each kind is counted at once, as the regular poll asks its endpoints
+        try:
+            async with asyncio.TaskGroup() as group:
+                for kind, operation in PROTECTED_OPERATIONS.items():
+                    group.create_task(count(kind, operation))
+        except BaseExceptionGroup as group_error:
+            raise _first_error(group_error) from None
+
+        fetch_ok = {kind: fetch_ok[kind] for kind in PROTECTED_OPERATIONS}
+        for kind in PROTECTED_OPERATIONS:
+            for org_id, number in results[kind].items():
                 counts.setdefault(org_id, {})[kind] = number
 
         if not any(fetch_ok.values()):
