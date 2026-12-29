@@ -1,11 +1,11 @@
 """Basic validation tests for Veeam 365 integration."""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
-from packaging.requirements import Requirement
 import pytest
+from packaging.requirements import Requirement
 
 
 def test_manifest_valid():
@@ -159,9 +159,9 @@ def test_translations_match_strings_json(language):
 
     assert set(translated) == set(strings)
     for key, text in strings.items():
-        assert set(PLACEHOLDER.findall(translated[key])) == set(
-            PLACEHOLDER.findall(text)
-        ), f"{language}: {key}"
+        assert set(PLACEHOLDER.findall(translated[key])) == set(PLACEHOLDER.findall(text)), (
+            f"{language}: {key}"
+        )
 
 
 def test_every_translation_key_in_code_exists():

@@ -337,7 +337,7 @@ class SdkClient:
             return
         try:
             await client.logout()
-        except Exception:  # noqa: BLE001 - the session is gone either way
+        except Exception:  # the session is gone either way
             return
 
 

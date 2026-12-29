@@ -12,8 +12,8 @@ a stubbed veeam_365.discovery.
 import ast
 import asyncio
 import json
-from pathlib import Path
 import types
+from pathlib import Path
 
 import pytest
 
@@ -145,15 +145,15 @@ def test_wrong_port_is_caught_before_connection_error():
 
     # One shared handler turns exceptions into form errors, and all four flows use it
     assert content.count('errors["base"] = "wrong_port"') == 1
-    assert (
-        content.count("await _async_validate(self.hass") == 4
-    ), "all four flows (user, reconfigure, reauth, options) should surface it"
+    assert content.count("await _async_validate(self.hass") == 4, (
+        "all four flows (user, reconfigure, reauth, options) should surface it"
+    )
 
     handler = content[content.index("async def _async_validate") :]
     handler = handler[: handler.index("\nclass ")]
-    assert handler.index("except WrongPortError") < handler.index(
-        "except CannotConnect"
-    ), "CannotConnect is caught before WrongPortError, which would swallow the port advice"
+    assert handler.index("except WrongPortError") < handler.index("except CannotConnect"), (
+        "CannotConnect is caught before WrongPortError, which would swallow the port advice"
+    )
 
 
 def test_every_form_supplies_the_placeholder():

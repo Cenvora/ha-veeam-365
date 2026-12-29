@@ -7,8 +7,8 @@ the integration against the SDK's operation table instead.
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
@@ -77,9 +77,9 @@ def test_button_id_arguments_match_the_operations(api_module):
                 description.operation,
             )
         if loaded.accepts(description.operation, "body"):
-            assert (
-                description.start_options or description.body_fn
-            ), f"{description.operation} needs a body"
+            assert description.start_options or description.body_fn, (
+                f"{description.operation} needs a body"
+            )
 
 
 def test_only_v8_collections_are_paged():

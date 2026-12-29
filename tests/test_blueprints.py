@@ -1,8 +1,8 @@
 """Validation for the shipped automation blueprints.
 
 These read the files without Home Assistant (test_blueprint_behaviour.py runs them) and check
-the things that actually break a blueprint in the wild and that no YAML linter would catch: an `!input` that
-was never declared, a declared input nothing uses (a UI field that does nothing), a
+the things that actually break a blueprint in the wild and that no YAML linter would catch: an
+`!input` that was never declared, a declared input nothing uses (a UI field that does nothing), a
 `source_url` that does not match where the file really lives (which breaks the import link),
 and selectors pointing at a different integration.
 """
@@ -186,9 +186,9 @@ def test_status_matching_is_case_insensitive():
     """Veeam has shipped different casing for enums between API versions."""
     for name in ("job_failed.yaml", "daily_backup_summary.yaml"):
         text = (BLUEPRINT_DIR / name).read_text(encoding="utf-8")
-        assert (
-            "| lower" in text or "map('lower')" in text
-        ), f"{name} should compare statuses case-insensitively across API versions"
+        assert "| lower" in text or "map('lower')" in text, (
+            f"{name} should compare statuses case-insensitively across API versions"
+        )
 
 
 def test_status_matching_uses_values_the_api_reports():

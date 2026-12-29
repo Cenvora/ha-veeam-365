@@ -13,8 +13,8 @@ veeam_365.discovery.
 import ast
 import asyncio
 import json
-from pathlib import Path
 import types
+from pathlib import Path
 
 import pytest
 
@@ -164,14 +164,14 @@ def test_the_sentinel_is_stored_not_resolved_away():
     """
     flow = CONFIG_FLOW_PATH.read_text(encoding="utf-8")
 
-    assert (
-        "data[CONF_API_VERSION] = api_version" not in flow
-    ), "validate_input must not write the resolved version back over the user's choice"
+    assert "data[CONF_API_VERSION] = api_version" not in flow, (
+        "validate_input must not write the resolved version back over the user's choice"
+    )
 
     options = flow[flow.index("class Veeam365OptionsFlow") :]
-    assert (
-        'async_create_entry(title="", data=user_input)' in options
-    ), "the options flow should store what was chosen, including auto"
+    assert 'async_create_entry(title="", data=user_input)' in options, (
+        "the options flow should store what was chosen, including auto"
+    )
 
 
 def test_setup_resolves_the_sentinel_on_every_start():
@@ -202,9 +202,9 @@ def test_readers_go_through_one_resolver():
 def test_auto_is_offered_and_is_the_default():
     content = CONFIG_FLOW_PATH.read_text(encoding="utf-8")
 
-    assert (
-        content.count("[AUTO_API_VERSION, *API_VERSIONS.keys()]") == 2
-    ), "both the config flow and the options flow should offer auto"
+    assert content.count("[AUTO_API_VERSION, *API_VERSIONS.keys()]") == 2, (
+        "both the config flow and the options flow should offer auto"
+    )
     assert "return api_version_options, AUTO_API_VERSION" in content
 
 

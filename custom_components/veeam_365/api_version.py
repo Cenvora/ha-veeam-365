@@ -53,7 +53,7 @@ async def async_resolve_api_version(hass: HomeAssistant, data: dict[str, Any]) -
             base_url,
             verify_tls=bool(verify_ssl),
         )
-    except Exception as err:  # noqa: BLE001 - detection must never fail the flow
+    except Exception as err:  # detection must never fail the flow
         _LOGGER.debug("API version detection failed: %r", err)
         detected = None
 

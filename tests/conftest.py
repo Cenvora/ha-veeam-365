@@ -574,9 +574,7 @@ def server_fixture():
         if not server.event_feed:
             # As if this server had no feed, so no listener starts
             has_operation = sdk.has_operation
-            sdk.has_operation = lambda name: (
-                name != "events.events_get" and has_operation(name)
-            )
+            sdk.has_operation = lambda name: name != "events.events_get" and has_operation(name)
         return sdk
 
     with (

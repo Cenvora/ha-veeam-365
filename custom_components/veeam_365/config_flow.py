@@ -103,7 +103,7 @@ async def async_find_working_port(
             ports=others,
             verify_tls=bool(verify_ssl),
         )
-    except Exception as err:  # noqa: BLE001 - a failed probe just means no advice to give
+    except Exception as err:  # a failed probe just means no advice to give
         _LOGGER.debug("Port probe failed: %r", err)
         return None
 
@@ -132,7 +132,7 @@ async def _logout(client: Any) -> None:
     try:
         await client.close()
         await asyncio.sleep(LOGOUT_SETTLE_SECONDS)
-    except Exception as err:  # noqa: BLE001 - logging out is a courtesy
+    except Exception as err:  # logging out is a courtesy
         _LOGGER.debug("Could not log out the validation session: %s", describe_error(err))
 
 

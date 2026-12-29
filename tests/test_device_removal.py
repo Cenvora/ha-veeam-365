@@ -10,8 +10,8 @@ ast rather than importing the module.
 """
 
 import ast
-from pathlib import Path
 import uuid
+from pathlib import Path
 
 import pytest
 

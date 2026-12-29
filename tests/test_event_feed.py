@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
-from veeam_365 import TransportError
 import pytest
+from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import async_capture_events
+from veeam_365 import TransportError
 
 from custom_components.veeam_365.const import EVENT_JOB_SESSION
 

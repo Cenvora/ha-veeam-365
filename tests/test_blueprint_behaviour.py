@@ -8,17 +8,18 @@ service, and drives state changes, bus events and the clock.
 
 from __future__ import annotations
 
+import shutil
 from datetime import timedelta
 from pathlib import Path
-import shutil
 from typing import Any
 
+import pytest
 from homeassistant.components import automation
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
