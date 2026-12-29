@@ -39,6 +39,11 @@ from .sdk import AuthError, VeeamError, create_client, load_sdk
 
 _LOGGER = logging.getLogger(__name__)
 
+# Declared as a password so the frontend masks it and password managers treat it as one
+PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
 # How long to let the server process the validation session's logout before setup logs in
 LOGOUT_SETTLE_SECONDS = 1.0
 
@@ -267,7 +272,7 @@ class Veeam365ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     probatio.Required(
                         CONF_USERNAME, default=reconf_entry.data.get(CONF_USERNAME)
                     ): cv.string,
-                    probatio.Required(CONF_PASSWORD): cv.string,
+                    probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                     probatio.Optional(
                         CONF_VERIFY_SSL,
                         default=reconf_entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
@@ -332,7 +337,7 @@ class Veeam365ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     probatio.Required(
                         CONF_USERNAME, default=reauth_entry.data.get(CONF_USERNAME)
                     ): cv.string,
-                    probatio.Required(CONF_PASSWORD): cv.string,
+                    probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                 }
             ),
             errors=errors,
@@ -384,7 +389,7 @@ class Veeam365ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 probatio.Required(CONF_HOST, default=host_default): cv.string,
                 probatio.Required(CONF_PORT, default=port_default): cv.port,
                 probatio.Required(CONF_USERNAME, default=username_default): cv.string,
-                probatio.Required(CONF_PASSWORD): cv.string,
+                probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                 probatio.Optional(CONF_VERIFY_SSL, default=verify_ssl_default): cv.boolean,
                 probatio.Optional(
                     CONF_FOLLOW_REDIRECTS, default=follow_redirects_default

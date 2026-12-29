@@ -82,7 +82,8 @@ def test_repository_device_classes(key, device_class):
     [
         ("VeeamServerHealthOkSensor", "running"),
         ("VeeamServerConnectedSensor", "connectivity"),
-        ("VeeamLicenseAutoUpdateSensor", "update"),
+        # Not UPDATE: that renders "Update available", not "auto-update is on"
+        ("VeeamLicenseAutoUpdateSensor", None),
     ],
 )
 def test_server_and_license_device_classes(entity, device_class):

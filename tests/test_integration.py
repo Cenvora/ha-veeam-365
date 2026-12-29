@@ -396,7 +396,7 @@ async def test_unset_values_do_not_leak_into_states(
     await setup_entry(hass)
 
     assert state(hass, f"sensor.{JOB}_last_backup") == STATE_UNKNOWN
-    assert state(hass, f"sensor.{JOB}_backup_type") == "Unknown"
+    assert state(hass, f"sensor.{JOB}_backup_type") == STATE_UNKNOWN
     assert state(hass, f"sensor.{JOB}_enabled") == STATE_UNKNOWN
     assert state(hass, f"sensor.{LICENSE}_licensed_to") == STATE_UNKNOWN
     assert state(hass, f"sensor.{LICENSE}_total_licenses") == STATE_UNKNOWN
@@ -418,8 +418,8 @@ async def test_null_and_unknown_enum_values_keep_the_endpoint(
     current = hass.states.get(f"sensor.{JOB}_last_status")
     assert current.state == "Something New"
     assert current.attributes["raw_value"] == "SomethingNew"
-    assert state(hass, "sensor.vb365_job_second_last_status") == "Unknown"
-    assert state(hass, f"sensor.{LICENSE}_type") == "Unknown"
+    assert state(hass, "sensor.vb365_job_second_last_status") == STATE_UNKNOWN
+    assert state(hass, f"sensor.{LICENSE}_type") == STATE_UNKNOWN
 
 
 async def test_license_repair_follows_each_poll(hass: HomeAssistant, server: FakeServer) -> None:
@@ -1630,3 +1630,14 @@ async def test_older_versions_show_no_sessions(
 
     assert hass.states.get(f"sensor.{JOB}_last_session") is None
     assert server.calls_to(JOB_SESSIONS) == []
+
+
+async def test_diagnostics_download(hass: HomeAssistant, server: FakeServer) -> None:
+    from custom_components.veeam_365.diagnostics import async_get_config_entry_diagnostics
+
+    entry = await setup_entry(hass)
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diagnostics["coordinator"]["last_update_success"] is True
+    assert diagnostics["coordinator"]["last_successful_poll"] is not None
+    assert diagnostics["entry"]["entry_id"] == entry.entry_id

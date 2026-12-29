@@ -356,14 +356,14 @@ def parse_job(job: Any) -> dict[str, Any] | None:
     return {
         "id": job_id,
         "name": text_field(job, "name", "Unknown Job"),
-        "backup_type": humanize(backup_type, "Unknown"),
+        "backup_type": humanize(backup_type),
         "backup_type_raw": backup_type,
         "last_run": field(job, "last_run"),
         "next_run": field(job, "next_run"),
         # v6 does not report the last backup
         "last_backup": field(job, "last_backup"),
         "is_enabled": bool_field(job, "is_enabled"),
-        "last_status": humanize(last_status, "Unknown"),
+        "last_status": humanize(last_status),
         "last_status_raw": last_status,
     }
 
@@ -380,7 +380,7 @@ def parse_copy_job(copy_job: Any) -> dict[str, Any] | None:
         "last_run": field(copy_job, "last_run"),
         "last_backup": field(copy_job, "last_backup"),
         "is_enabled": bool_field(copy_job, "is_enabled"),
-        "last_status": humanize(last_status, "Unknown"),
+        "last_status": humanize(last_status),
         "last_status_raw": last_status,
     }
 
@@ -425,9 +425,9 @@ def parse_repository(repo: Any, *, v8: bool = True) -> dict[str, Any] | None:
         "name": text_field(repo, "name", "Unknown Repository"),
         "description": text_field(repo, "description", ""),
         "path": text_field(repo, "path", ""),
-        "type": humanize(storage_type, "Unknown"),
+        "type": humanize(storage_type),
         "type_raw": storage_type,
-        "retention_type": humanize(retention_type, "Unknown"),
+        "retention_type": humanize(retention_type),
         "retention_type_raw": retention_type,
         "used_space_bytes": used,
         "used_space_gib": _gib(used),
@@ -484,12 +484,12 @@ def parse_proxy(proxy: Any, *, v8: bool = True) -> dict[str, Any] | None:
         # Decided by the API version rather than the values, so a v8 proxy that is offline
         # and reports none of them still gets its sensors, and older versions get none.
         "reports_details": v8,
-        "maintenance_mode": humanize(maintenance, "Unknown"),
+        "maintenance_mode": humanize(maintenance),
         "maintenance_mode_raw": maintenance,
         "cpu_usage_percent": _percent(field(proxy, "cpu_usage_percent")),
         "memory_usage_percent": _percent(field(proxy, "memory_usage_percent")),
         "version": text_field(proxy, "version"),
-        "operating_system": humanize(operating_system, "Unknown"),
+        "operating_system": humanize(operating_system),
         "operating_system_raw": operating_system,
         "proxy_pool_id": id_field(proxy, "proxy_pool_id"),
         "roles": [str(clean(role)) for role in roles if not is_missing(role)],
@@ -560,9 +560,9 @@ def parse_organization(org: Any, licensing: Any = None) -> dict[str, Any] | None
         "name": text_field(org, "name") or text_field(org, "office_name") or "Unknown Organization",
         "office_name": text_field(org, "office_name"),
         "description": text_field(org, "description", ""),
-        "type": humanize(org_type, "Unknown"),
+        "type": humanize(org_type),
         "type_raw": org_type,
-        "region": humanize(region, "Unknown"),
+        "region": humanize(region),
         "region_raw": region,
         "services": services,
         "is_backed_up": bool_field(org, "is_backedup"),
@@ -650,7 +650,7 @@ def parse_job_session(session: Any, now: Any = None) -> dict[str, Any] | None:
     return {
         "session_id": session_id,
         "job_id": job_id,
-        "status": humanize(status, "Unknown"),
+        "status": humanize(status),
         "status_raw": status,
         "is_running": is_running,
         "type": humanize(config_type) if config_type else None,
@@ -682,7 +682,7 @@ def parse_maintenance_session(session: Any) -> dict[str, Any] | None:
     status = text_field(session, "status")
     return {
         "session_id": session_id,
-        "status": humanize(status, "Unknown"),
+        "status": humanize(status),
         "status_raw": status,
         "is_active": status in ACTIVE_MAINTENANCE_STATUSES,
         "start_time": field(session, "start_time"),
@@ -721,9 +721,9 @@ def parse_license(license_data: Any, auto_update: Any) -> dict[str, Any]:
     status = text_field(license_data, "status")
     license_type = text_field(license_data, "type_")
     return {
-        "status": humanize(status, "Unknown"),
+        "status": humanize(status),
         "status_raw": status,
-        "type": humanize(license_type, "Unknown"),
+        "type": humanize(license_type),
         "type_raw": license_type,
         # v6 calls it expiration_date and has no grace period or package
         "expiration_date": first_field(license_data, "license_expires", "expiration_date"),
@@ -752,7 +752,7 @@ def parse_health(report: Any) -> dict[str, Any]:
             "description": text_field(entry, "description"),
         }
     return {
-        "status": humanize(status, "Unknown"),
+        "status": humanize(status),
         "status_raw": status,
         # None when the server sends no status, so the binary sensor reads unknown
         "is_healthy": None if status is None else status == "Healthy",

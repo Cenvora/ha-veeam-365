@@ -402,7 +402,6 @@ class VeeamServiceHealthSensor(VeeamServerEntity, BinarySensorEntity):
 class VeeamLicenseAutoUpdateSensor(VeeamLicenseEntity, BinarySensorEntity):
     """Binary sensor for Veeam License Auto Update."""
 
-    _attr_device_class = BinarySensorDeviceClass.UPDATE
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:update"
 

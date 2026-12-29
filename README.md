@@ -163,8 +163,8 @@ whole job.
 
 ## Binary sensors
 
-On/off states are `binary_sensor` entities, so Home Assistant renders them as
-Connected/Disconnected and OK/Problem rather than `on`/`off`:
+On/off states are `binary_sensor` entities. Home Assistant renders Connected as
+Connected/Disconnected and Health OK as Running/Not running; the rest show On/Off:
 
 - Server **Connected** — off while polls fail. It stays available, so it can actually say
   "Disconnected" instead of going unavailable exactly when it matters.
