@@ -6,6 +6,6 @@ pytest-homeassistant==2026.12.1
 # Keep this in step with the manifest (1.0 is the Rust-core SDK).
 veeam-365>=1.2.0,<2
 pyyaml
-# habluetooth 7.3+ dropped util.recover_adapter, which pytest-homeassistant 2026.12.1 patches
+# habluetooth 10.0.1 (unpinned, seen 2026-12-28) lacks util.recover_adapter, which pytest-homeassistant 2026.12.1 patches
 # in its test fixture. Drop this pin when bumping pytest-homeassistant past that.
 habluetooth==7.2.1
